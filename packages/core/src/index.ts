@@ -94,3 +94,9 @@ export { type Evidence as KnowledgeEvidence, type Fact as KnowledgeFact, type Fa
 export * from './knowledge/evidence.js';
 export * from './wallpaper.js';
 export * from './frames.js';
+// Tool factories the model evals build Astra's full tool set from (evals/src/astra/tools.ts).
+export * from './mail/action-tools.js';
+export * from './music/tools.js';
+export * from './routines/tools.js';
+export * from './video/tools.js';
+export * from './web/tools.js';

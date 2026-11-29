@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "bakeoff": "tsx src/main.ts",
+    "evals": "tsx src/evals.ts",
+    "bakeoff": "tsx src/evals.ts --set a1 --areas tools,drafting,injection,triage",
     "render": "tsx src/render.ts",
     "knowledge": "tsx src/knowledge.ts"
   },

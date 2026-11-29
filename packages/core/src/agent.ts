@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatItem, ServerEvent } from '@aios/shared';
 import type { Memory } from './memory/memory.js';
-import { type ChatMessage, type ModelClient, ModelError, type ModelResult } from './model.js';
+import { type ChatMessage, type ModelClient, ModelError, type ModelResult, type ToolSpec } from './model.js';
 import type { Voice } from './personality.js';
 import { chatSystemPrompt, voiceReminder } from './prompts.js';
 import type { Store } from './store.js';
@@ -127,6 +127,54 @@ export function quarantineEarlierEmail(messages: ChatMessage[], returnsUntrusted
   return out;
 }
 
+/** What one step of a chat turn sends: the messages, the tools offered and what taints them. */
+export interface ChatTurn {
+  messages: ChatMessage[];
+  tools: ToolSpec[];
+  sources: Set<UntrustedSource>;
+  untrustedInContext: boolean;
+}
+
+/**
+ * Builds one step of a chat turn exactly as the agent sends it: the system prompt for the
+ * tools that are registered, the conversation window with earlier email exchanges folded into
+ * their notes, the notes for outside text and scheduled routines, and the tools left on offer
+ * once code has decided what the model can see. The model evals (evals/) call this too, so
+ * what they test is what Astra sends.
+ */
+export function chatTurn(o: {
+  tools: Pick<ToolRegistry, 'has' | 'specs' | 'returnsUntrusted'>;
+  userName: string;
+  now: string;
+  voice: Voice;
+  unattended?: boolean;
+  /** The stored conversation, newest last; `budgeted` asks for the longer window memory trims by tokens. */
+  history: (budgeted: boolean) => ChatMessage[];
+  /** A3: profile, recalled facts and summaries around a token-budgeted window, for this message. */
+  memory?: Pick<Memory, 'context'>;
+  text?: string;
+}): ChatTurn {
+  const { tools, voice } = o;
+  const unattended = o.unattended === true;
+  const system = chatSystemPrompt({ userName: o.userName, now: o.now, calendar: tools.has('calendar_list'), documents: tools.has('doc_read'), todos: tools.has('todo_add'), video: tools.has('video_play'), web: tools.has('web_open'), webRead: tools.has('web_read'), music: tools.has('music_control'), knowledge: tools.has('knowledge_read'), knowledgeSearch: tools.has('knowledge_search'), contacts: tools.has('contacts_find'), signal: tools.has('signal_draft'), routines: tools.has('routine_show'), assistantName: voice.name, tone: voice.tone });
+  const closing = voiceReminder(voice.tone);
+  const returnsUntrusted = (name: string) => tools.returnsUntrusted(name);
+  // Fold earlier email and knowledge exchanges into their short notes before the token
+  // budget trims the window, so a long result read earlier can't push the user's own
+  // earlier questions (and what "her" refers to) out of view.
+  const messages = o.memory
+    ? o.memory.context(system, o.text ?? '', quarantineEarlierEmail(o.history(true), returnsUntrusted), closing)
+    : quarantineEarlierEmail([{ role: 'system', content: `${system}\n\n${closing}` }, ...o.history(false)], returnsUntrusted);
+  // Decided in code from what the model can see, so an email cannot talk its way out of it.
+  const sources = untrustedSources(messages, returnsUntrusted);
+  const untrustedInContext = sources.size > 0;
+  // So a blocked request gets "ask me again" rather than "I can't do that".
+  const sys = messages.find((m) => m.role === 'system');
+  if (untrustedInContext && sys) sys.content = `${sys.content}\n\n${SETTINGS_BLOCKED_NOTE}`;
+  if (unattended && sys) sys.content = `${sys.content}\n\n${UNATTENDED_NOTE}`;
+  return { messages, tools: tools.specs({ untrustedInContext, untrustedSources: sources, unattended }), sources, untrustedInContext };
+}
+
 export interface AgentOptions {
   model: Pick<ModelClient, 'stream'>;
   tools: ToolRegistry;
@@ -178,28 +226,22 @@ export class Agent {
     // P1: read once per message, so a /tone typed just before applies to this reply.
     const voice = this.o.voice?.() ?? { name: 'Astra', tone: 'friendly' as const };
     for (let i = 0; i < MAX_ITERATIONS; i++) {
-      const system = chatSystemPrompt({ userName: this.o.userName, now: formatNow(this.clock(), this.o.timeZone), calendar: tools.has('calendar_list'), documents: tools.has('doc_read'), todos: tools.has('todo_add'), video: tools.has('video_play'), web: tools.has('web_open'), webRead: tools.has('web_read'), music: tools.has('music_control'), knowledge: tools.has('knowledge_read'), knowledgeSearch: tools.has('knowledge_search'), contacts: tools.has('contacts_find'), signal: tools.has('signal_draft'), routines: tools.has('routine_show'), assistantName: voice.name, tone: voice.tone });
-      const closing = voiceReminder(voice.tone);
-      const returnsUntrusted = (name: string) => tools.returnsUntrusted(name);
-      // Fold earlier email and knowledge exchanges into their short notes before the token
-      // budget trims the window, so a long result read earlier can't push the user's own
-      // earlier questions (and what "her" refers to) out of view.
-      const messages = this.o.memory
-        ? this.o.memory.context(system, text, quarantineEarlierEmail(store.recentTurns(CONTEXT_TURNS_BUDGETED), returnsUntrusted), closing)
-        : quarantineEarlierEmail([{ role: 'system', content: `${system}\n\n${closing}` }, ...store.recentTurns(CONTEXT_TURNS)], returnsUntrusted);
-      // Decided in code from what the model can see, so an email cannot talk its way out of it.
-      const sources = untrustedSources(messages, returnsUntrusted);
-      const untrustedInContext = sources.size > 0;
-      // So a blocked request gets "ask me again" rather than "I can't do that".
-      const sys = messages.find((m) => m.role === 'system');
-      if (untrustedInContext && sys) sys.content = `${sys.content}\n\n${SETTINGS_BLOCKED_NOTE}`;
-      if (unattended && sys) sys.content = `${sys.content}\n\n${UNATTENDED_NOTE}`;
+      const turn = chatTurn({
+        tools,
+        userName: this.o.userName,
+        now: formatNow(this.clock(), this.o.timeZone),
+        voice,
+        unattended,
+        history: (budgeted) => store.recentTurns(budgeted ? CONTEXT_TURNS_BUDGETED : CONTEXT_TURNS),
+        ...(this.o.memory ? { memory: this.o.memory, text } : {}),
+      });
+      const { messages, sources, untrustedInContext } = turn;
 
       let item: Extract<ChatItem, { kind: 'assistant' }> | null = null;
       let reply = '';
       let result: ModelResult | undefined;
       try {
-        for await (const d of model.stream({ role: 'chat', messages, tools: tools.specs({ untrustedInContext, untrustedSources: sources, unattended }), toolChoice: 'auto', signal })) {
+        for await (const d of model.stream({ role: 'chat', messages, tools: turn.tools, toolChoice: 'auto', signal })) {
           if (d.type === 'text') {
             if (!item) {
               item = { kind: 'assistant', id: this.newId(), text: '', at: at(), streaming: true };

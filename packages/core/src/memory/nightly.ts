@@ -5,7 +5,7 @@
  * metadata joins the input in A4.)
  */
 import type { ModelRole } from '@aios/shared';
-import type { ModelClient } from '../model.js';
+import type { ModelClient, ModelRequest } from '../model.js';
 import { NIGHTLY_SYSTEM_PROMPT } from '../prompts.js';
 import { type Store, startOfDay } from '../store.js';
 import type { Memory } from './memory.js';
@@ -39,6 +39,27 @@ export interface NightlyOptions {
   onError?: (err: unknown) => void;
 }
 
+/**
+ * The request the nightly summary sends (U4 in the model evals): one day's user and assistant
+ * lines, newest kept when the day is long. Exported so the evals send exactly this.
+ */
+export function nightlyRequest(
+  turns: readonly { role: string; content: string }[],
+  o: { date: string; userName: string; role?: ModelRole },
+): ModelRequest {
+  let transcript = turns
+    .map((t) => `${t.role === 'user' ? o.userName : 'Assistant'}: ${t.content.replace(/<\/?transcript>/gi, '')}`)
+    .join('\n\n');
+  if (transcript.length > MAX_TRANSCRIPT_CHARS) transcript = transcript.slice(-MAX_TRANSCRIPT_CHARS);
+  return {
+    role: o.role ?? 'nightly',
+    messages: [
+      { role: 'system', content: NIGHTLY_SYSTEM_PROMPT },
+      { role: 'user', content: `Date: ${o.date}\nUser: ${o.userName}\n\n<transcript>\n${transcript}\n</transcript>` },
+    ],
+  };
+}
+
 export type NightlyOutcome = 'not_due' | 'done_already' | 'nothing_to_summarise' | 'written' | 'failed';
 
 export class Nightly {
@@ -67,17 +88,7 @@ export class Nightly {
     }
     this.running = true;
     try {
-      let transcript = turns
-        .map((t) => `${t.role === 'user' ? this.o.userName : 'Assistant'}: ${t.content.replace(/<\/?transcript>/gi, '')}`)
-        .join('\n\n');
-      if (transcript.length > MAX_TRANSCRIPT_CHARS) transcript = transcript.slice(-MAX_TRANSCRIPT_CHARS);
-      const r = await this.o.model.complete({
-        role: this.o.role ?? 'nightly',
-        messages: [
-          { role: 'system', content: NIGHTLY_SYSTEM_PROMPT },
-          { role: 'user', content: `Date: ${date}\nUser: ${this.o.userName}\n\n<transcript>\n${transcript}\n</transcript>` },
-        ],
-      });
+      const r = await this.o.model.complete(nightlyRequest(turns, { date, userName: this.o.userName, role: this.o.role ?? 'nightly' }));
       memory.files.writeSummary(date, `# ${date}\n\n${r.content.trim()}\n`);
       memory.reindex();
       store.setSetting('nightly.last', date);

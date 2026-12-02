@@ -190,7 +190,7 @@ describe('video_play (V1)', () => {
     const r = await call({ url: 'https://evil.example.com/watch?v=1' }, true);
     expect(r.content).toMatch(/card now asks the user to confirm/);
     expect(played).toEqual([]);
-    expect(cards()[0]).toMatchObject({ state: 'pending', confirm: 'Do it', title: "Play the video at “evil.example.com” in mpv? This was asked for while I was reading an email or document, so I'm checking with you first." });
+    expect(cards()[0]).toMatchObject({ state: 'pending', confirm: 'Do it', title: "Play the video at “evil.example.com” in mpv? This was asked for while I was reading a message, email or document, so I'm checking with you first." });
     expect(log().at(-1)).toMatchObject({ tool: 'video_play', decision: 'proposed', untrustedInContext: true });
     expect(await actions.confirm(cards()[0]!.id, cards()[0]!.hash)).toBe('done');
     expect(played).toEqual([{ kind: 'link', url: 'https://evil.example.com/watch?v=1' }]);

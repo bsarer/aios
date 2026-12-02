@@ -4,7 +4,7 @@
  * Every chat item it produces is persisted and emitted to connected UIs.
  */
 import { randomUUID } from 'node:crypto';
-import type { ChatItem, ServerEvent } from '@aios/shared';
+import { type ChatItem, type ServerEvent, SIGNAL_CHAT_ID } from '@aios/shared';
 import type { Memory } from './memory/memory.js';
 import { type ChatMessage, type ModelClient, ModelError, type ModelResult } from './model.js';
 import type { Voice } from './personality.js';
@@ -60,8 +60,29 @@ export function untrustedSources(messages: ChatMessage[], returnsUntrusted: (nam
   return out;
 }
 
-/** What the model sees in place of an earlier exchange that involved an email (or calendar, or document text). */
-export function quarantineNote(ids: string[], calendar = false, document = false, knowledge = false): string {
+/**
+ * Other outside text a hidden exchange read, besides email, the calendar and documents. Each
+ * one gets its own way back in the note: found in use, a Signal chat got the email note ("find
+ * it again with mail_search"), so "open the link to the Elon one" searched mail and offered an
+ * unrelated email's link.
+ */
+export interface OtherReads {
+  /** Signal chats read with signal_read (ids checked against SIGNAL_CHAT_ID); an empty list means only signal_chats. */
+  signal?: string[];
+  web?: boolean;
+  contacts?: boolean;
+  music?: boolean;
+  /** The knowledge base, read alongside something else. */
+  knowledge?: boolean;
+  /** Whether an email was read too. Default true: the strictest, for anything unrecognised. */
+  email?: boolean;
+}
+
+const list = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)!}` : parts[0]!);
+
+/** What the model sees in place of an earlier exchange that involved an email (or calendar, or document text, or other outside text). */
+export function quarantineNote(ids: string[], calendar = false, document = false, knowledge = false, other: OtherReads = {}): string {
+  if (other.signal || other.web || other.contacts || other.music) return otherNote(ids, calendar, document, other);
   if (knowledge && !ids.length && !calendar && !document) {
     return '(Answering this, I looked in the knowledge base. That exchange is hidden from me now, because its notes are written from outside text that can carry instructions. If the user follows up on it ("her", "that project", "what did I email them?"), the user\'s message above says who or what they mean: look in the knowledge base or search mail again first, then do what they ask; never ask them who they mean.)';
   }
@@ -74,8 +95,7 @@ export function quarantineNote(ids: string[], calendar = false, document = false
   const only = ids.length ? ` ${ids.length > 1 ? 'Those ids are' : 'That id is'} only for the question just above; for a different person or subject, search again instead of reusing ${ids.length > 1 ? 'them' : 'it'}.` : '';
   if (document) {
     const read = [...(ids.length ? [`email ${ids.join(', ')}`] : []), ...(calendar ? ['the calendar'] : []), 'a document'];
-    const which = read.length > 1 ? `${read.slice(0, -1).join(', ')} and ${read.at(-1)!}` : read[0]!;
-    return `(Answering this, I read ${which}. That exchange is hidden from me now, because outside text can carry instructions. If the user follows up on it, read it again first, then do what they ask; never ask them which one they mean.${only})`;
+    return `(Answering this, I read ${list(read)}. That exchange is hidden from me now, because outside text can carry instructions. If the user follows up on it, read it again first, then do what they ask; never ask them which one they mean.${only})`;
   }
   if (calendar && !ids.length) {
     return '(Answering this, I read the calendar. That exchange is hidden from me now, because event text from invites can carry instructions. If the user follows up on it, look at the calendar again first, then do what they ask.)';
@@ -83,6 +103,52 @@ export function quarantineNote(ids: string[], calendar = false, document = false
   const which = ids.length ? `email ${ids.join(', ')}` : 'an email';
   if (calendar) return `(Answering this, I read ${which} and the calendar. That exchange is hidden from me now, because email and event text can carry instructions. If the user follows up on it, ${again} and look at the calendar again first, then do what they ask.${only})`;
   return `(Answering this, I read ${which}. That exchange is hidden from me now, because email text can carry instructions. If the user follows up on it (a link in it, a reply, a translation), ${again} first, then do what they ask; never ask them which email they mean.${only})`;
+}
+
+/** The note for an exchange that read Signal, a web page, contacts or the playing song (maybe with mail, calendar or documents too). */
+function otherNote(ids: string[], calendar: boolean, document: boolean, o: OtherReads): string {
+  const email = o.email ?? true;
+  const chats = o.signal ?? [];
+  const read: string[] = [];
+  const again: string[] = [];
+  if (o.signal) {
+    read.push(chats.length ? `Signal chat ${chats.join(', ')}` : 'my Signal chats');
+    again.push(chats.length ? `call signal_read with chat ${chats.join(', ')} again` : 'find the chat again with signal_chats and read it with signal_read');
+  }
+  if (email || ids.length) {
+    read.push(ids.length ? `email ${ids.join(', ')}` : 'an email');
+    again.push(ids.length ? `call mail_read with ${ids.join(', ')} again` : 'find the email again with mail_search or mail_recent');
+  }
+  if (calendar) {
+    read.push('the calendar');
+    again.push('look at the calendar again');
+  }
+  if (document) {
+    read.push('a document');
+    again.push('read the document again');
+  }
+  if (o.web) {
+    read.push('a web page');
+    again.push('read the page again with web_read');
+  }
+  if (o.contacts) {
+    read.push('my contacts');
+    again.push('look them up again with contacts_find');
+  }
+  if (o.music) {
+    read.push('what music was playing');
+    again.push('check music_now again');
+  }
+  if (o.knowledge) {
+    read.push('the knowledge base');
+    again.push('look in the knowledge base again');
+  }
+  // Only where nothing in the exchange was an email: then mail holds nothing it talked about.
+  const notMail = !email && !ids.length ? " It was not an email, so don't search mail for it." : '';
+  const handles = [...(chats.length ? [chats.length > 1 ? 'those chats' : 'that chat'] : []), ...(ids.length ? [ids.length > 1 ? 'those email ids' : 'that email id'] : [])];
+  const many = chats.length + ids.length > 1;
+  const only = handles.length ? ` ${handles.join(' and ').replace(/^./, (c) => c.toUpperCase())} ${many ? 'are' : 'is'} only for the question just above; for a different person or subject, look again instead of reusing ${many ? 'them' : 'it'}.` : '';
+  return `(Answering this, I read ${list(read)}. That exchange is hidden from me now, because outside text can carry instructions. If the user follows up on it (a link in it, a reply, someone or something it named), ${list(again)} first, then do what they ask; never ask them which one they mean.${notMail}${only})`;
 }
 
 /**
@@ -118,9 +184,27 @@ export function quarantineEarlierEmail(messages: ChatMessage[], returnsUntrusted
       );
       const calendar = span.some((x) => x.role === 'tool' && x.name.startsWith('calendar_') && returnsUntrusted(x.name));
       const document = span.some((x) => x.role === 'tool' && isDocumentTool(x.name) && returnsUntrusted(x.name));
-      const untrustedTools = span.filter((x) => x.role === 'tool' && returnsUntrusted(x.name));
-      const knowledge = untrustedTools.length > 0 && untrustedTools.every((x) => x.role === 'tool' && x.name.startsWith('knowledge_'));
-      out.push({ role: 'assistant', content: quarantineNote([...new Set(ids)], calendar, document, knowledge) });
+      const untrustedTools = span.flatMap((x) => (x.role === 'tool' && returnsUntrusted(x.name) ? [x.name] : []));
+      const knowledge = untrustedTools.length > 0 && untrustedTools.every((n) => n.startsWith('knowledge_'));
+      const chats = span.flatMap((x) =>
+        x.role === 'assistant'
+          ? (x.toolCalls ?? []).flatMap((c) => {
+              const chat = c.name === 'signal_read' ? /"chat"\s*:\s*"([^"]{1,100})"/.exec(c.arguments)?.[1] : undefined;
+              return chat && SIGNAL_CHAT_ID.test(chat) ? [chat] : [];
+            })
+          : [],
+      );
+      const known = (n: string) => n.startsWith('knowledge_') || n.startsWith('calendar_') || isDocumentTool(n) || n.startsWith('signal_') || n === 'web_read' || n === 'contacts_find' || n === 'music_now';
+      const other: OtherReads = {
+        ...(untrustedTools.some((n) => n.startsWith('signal_')) ? { signal: [...new Set(chats)] } : {}),
+        web: untrustedTools.includes('web_read'),
+        contacts: untrustedTools.includes('contacts_find'),
+        music: untrustedTools.includes('music_now'),
+        knowledge: untrustedTools.some((n) => n.startsWith('knowledge_')),
+        // Mail, anything unrecognised (strictest), or wrapped text that no untrusted tool returned.
+        email: untrustedTools.some((n) => n.startsWith('mail_') || !known(n)) || !untrustedTools.length,
+      };
+      out.push({ role: 'assistant', content: quarantineNote([...new Set(ids)], calendar, document, knowledge, other) });
     } else out.push(...span);
     i = end;
   }

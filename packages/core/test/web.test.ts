@@ -182,7 +182,7 @@ describe('web_open (T8)', () => {
     const r = await call({ url: 'https://evil.example.com/phish?x=1' }, true);
     expect(r.content).toMatch(/card now asks the user to confirm/);
     expect(opened).toEqual([]);
-    expect(cards()[0]).toMatchObject({ state: 'pending', title: "Open “evil.example.com” in Chromium? This was asked for while I was reading an email or document, so I'm checking with you first." });
+    expect(cards()[0]).toMatchObject({ state: 'pending', title: "Open “evil.example.com” in Chromium? This was asked for while I was reading a message, email or document, so I'm checking with you first." });
     expect(log().at(-1)).toMatchObject({ tool: 'web_open', decision: 'proposed', untrustedInContext: true, args: { host: 'evil.example.com' } });
     expect(await actions.confirm(cards()[0]!.id, cards()[0]!.hash)).toBe('done');
     expect(opened).toEqual(['https://evil.example.com/phish?x=1']);
@@ -236,6 +236,68 @@ describe('web_open (T8)', () => {
     expect(cards()[0]).toMatchObject({ state: 'pending', title: expect.stringContaining('Open “yalecr.example.com” in Chromium?') });
     expect(await actions.confirm(cards()[0]!.id, cards()[0]!.hash)).toBe('done');
     expect(opened).toEqual([unsubscribe]);
+  });
+
+  // Found in use: after Astra summed up a friend's Signal links, "open the link to the Elon one"
+  // got the email note ("find it again with mail_search"), searched mail and offered an unrelated
+  // email's link. The note now names the Signal chat, and the follow-up reads that chat again.
+  it('a follow-up on hidden Signal messages reads that chat again, never mail, and its link gets a confirm card', async () => {
+    const { tools, opened, cards, actions, store, shown } = rig();
+    const chat = '+905551234567';
+    const elon = 'https://x.example.com/elon/status/42';
+    const reads: string[] = [];
+    const mail: string[] = [];
+    tools.register({
+      def: toolByName('signal_read')!,
+      label: 'Reading Signal…',
+      untrustedOutput: true,
+      async handler(args) {
+        const c = (args as { chat: string }).chat;
+        reads.push(c);
+        const body = sanitize({ text: `chat name: Shambho\n[today 20:01] Shambho: Bezos on the cloud https://news.example.com/bezos-cloud\n[today 20:14] Shambho: Elon again ${elon}` });
+        return `Signal chat ${c} (person), 2 messages:\n${wrapUntrusted('signal', c, body)}`;
+      },
+    });
+    for (const name of ['mail_search', 'mail_recent', 'mail_read']) {
+      tools.register({ def: toolByName(name)!, label: 'Mail…', untrustedOutput: true, handler: async () => (mail.push(name), 'nothing') });
+    }
+    const requests: ModelRequest[] = [];
+    const done = (r: Pick<ModelResult, 'content'> | Pick<ModelResult, 'toolCalls'>): ModelResult => ({ content: '', toolCalls: [], finishReason: null, usage: null, model: null, provider: null, generationId: null, latencyMs: 0, ttftMs: null, attempts: 1, ...r });
+    const replies: ((req: ModelRequest) => ModelResult)[] = [
+      () => done({ toolCalls: [{ id: 's1', name: 'signal_read', arguments: JSON.stringify({ chat }) }] }),
+      () => done({ content: "Shambho's been posting links: a Bezos cloud post and an Elon one." }),
+      (req) => {
+        const note = req.messages.map((m) => m.content ?? '').find((c) => c.startsWith('(Answering this, I read'));
+        expect(note).toContain(`I read Signal chat ${chat}.`);
+        expect(note).toContain(`call signal_read with chat ${chat} again first`);
+        expect(note).toContain("It was not an email, so don't search mail for it.");
+        expect(note).not.toMatch(/mail_search|mail_recent|mail_read|an email\./);
+        expect(req.messages.some((m) => /<untrusted source=/.test(m.content ?? ''))).toBe(false);
+        return done({ toolCalls: [{ id: 's2', name: 'signal_read', arguments: JSON.stringify({ chat }) }] });
+      },
+      () => done({ toolCalls: [{ id: 'w1', name: 'web_open', arguments: JSON.stringify({ url: elon }) }] }),
+      () => done({ content: 'A card is up to open it.' }),
+    ];
+    const model = {
+      async *stream(req: ModelRequest): AsyncGenerator<Delta, ModelResult> {
+        requests.push(req);
+        const result = replies[requests.length - 1]!(req);
+        if (result.content) yield { type: 'text', text: result.content };
+        yield { type: 'done', result };
+        return result;
+      },
+    };
+    const agent = new Agent({ model, tools, store, userName: 'Baris', timeZone: 'UTC', emit: (ev) => void (ev.type === 'item' && shown.push(ev.item)) });
+    await agent.run('any new Signal messages from Shambho?', new AbortController().signal);
+    await agent.run('open the link to the Elon one', new AbortController().signal);
+    expect(requests).toHaveLength(5);
+    expect(reads).toEqual([chat, chat]);
+    expect(mail).toEqual([]);
+    // The link came from a message, so nothing opens until the user's click.
+    expect(opened).toEqual([]);
+    expect(cards()[0]).toMatchObject({ state: 'pending', title: "Open “x.example.com” in Chromium? This was asked for while I was reading a message, email or document, so I'm checking with you first." });
+    expect(await actions.confirm(cards()[0]!.id, cards()[0]!.hash)).toBe('done');
+    expect(opened).toEqual([elon]);
   });
 
   it('a search asked for with outside text in view also waits for a click; paused refuses it', async () => {

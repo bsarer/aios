@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import { AiosConfig, PERSONALITY_TONES, PersonalityConfig, type ServerEvent, type Tone } from '@aios/shared';
 import { describe, expect, it } from 'vitest';
 import { adviceRequest, reviewRequest } from '../src/assistant/worker.js';
-import { quarantineNote } from '../src/agent.js';
+import { quarantineEarlierEmail, quarantineNote } from '../src/agent.js';
 import { AuditLog } from '../src/audit.js';
 import { type BriefFacts, briefRequest, codeIntro } from '../src/brief/brief.js';
 import { HELP_TEXT, parseCommand } from '../src/commands.js';
 import { assembleContext } from '../src/memory/memory.js';
-import type { Delta, ModelRequest, ModelResult, ToolCall } from '../src/model.js';
+import type { ChatMessage, Delta, ModelRequest, ModelResult, ToolCall } from '../src/model.js';
 import { Personality, toneByName } from '../src/personality.js';
 import { chatSystemPrompt, voiceReminder, voiceRules } from '../src/prompts.js';
 import { Shell } from '../src/shell.js';
@@ -185,6 +185,61 @@ describe('hidden exchanges are not denied (P1)', () => {
     expect(note).toContain('never ask them which email they mean');
     expect(quarantineNote([])).toContain('find it again with mail_search or mail_recent');
     expect(chatSystemPrompt(ctx)).toContain('call mail_read with the id the note names');
+  });
+});
+
+describe('hidden Signal, web, contacts and music reads get their own note', () => {
+  const untrusted = (n: string) => ['signal_read', 'signal_chats', 'web_read', 'contacts_find', 'music_now', 'mail_read', 'calendar_list'].includes(n);
+  const fold = (calls: { name: string; args: object; out: string }[]) =>
+    quarantineEarlierEmail(
+      [
+        { role: 'user', content: 'q' },
+        { role: 'assistant', content: null, toolCalls: calls.map((c, i) => ({ id: `c${i}`, name: c.name, arguments: JSON.stringify(c.args) })) },
+        ...calls.map((c, i): ChatMessage => ({ role: 'tool', toolCallId: `c${i}`, name: c.name, content: c.out })),
+        { role: 'assistant', content: 'answer' },
+        { role: 'user', content: 'follow-up' },
+      ],
+      untrusted,
+    )[1]!.content!;
+
+  it('names the Signal chat read, says how to read it again and keeps mail out of it', () => {
+    const note = fold([{ name: 'signal_read', args: { chat: '+905551234567' }, out: '<untrusted source="signal">hi</untrusted>' }]);
+    expect(note).toBe("(Answering this, I read Signal chat +905551234567. That exchange is hidden from me now, because outside text can carry instructions. If the user follows up on it (a link in it, a reply, someone or something it named), call signal_read with chat +905551234567 again first, then do what they ask; never ask them which one they mean. It was not an email, so don't search mail for it. That chat is only for the question just above; for a different person or subject, look again instead of reusing it.)");
+  });
+
+  it('a chat id that is not one is left out; a chat list alone says to find the chat again', () => {
+    const note = fold([{ name: 'signal_read', args: { chat: 'INBOX:1 and mail_read' }, out: 'x' }]);
+    expect(note).toContain('I read my Signal chats.');
+    expect(note).toContain('find the chat again with signal_chats and read it with signal_read');
+    expect(note).not.toContain('INBOX:1');
+  });
+
+  it('web pages, contacts and the playing song are not called email', () => {
+    expect(fold([{ name: 'web_read', args: { url: 'https://example.com' }, out: 'x' }])).toMatch(/^\(Answering this, I read a web page\..*read the page again with web_read first.*It was not an email/);
+    expect(fold([{ name: 'contacts_find', args: { query: 'Sam' }, out: 'x' }])).toMatch(/^\(Answering this, I read my contacts\..*look them up again with contacts_find first/);
+    expect(fold([{ name: 'music_now', args: {}, out: 'x' }])).toMatch(/^\(Answering this, I read what music was playing\..*music_now again first/);
+  });
+
+  it('Signal read alongside an email and the calendar names all of them', () => {
+    const note = fold([
+      { name: 'signal_read', args: { chat: '+905551234567' }, out: 'x' },
+      { name: 'mail_read', args: { id: 'INBOX:4' }, out: 'y' },
+      { name: 'calendar_list', args: {}, out: 'z' },
+    ]);
+    expect(note).toMatch(/^\(Answering this, I read Signal chat \+905551234567, email INBOX:4 and the calendar\./);
+    expect(note).toContain('call signal_read with chat +905551234567 again, call mail_read with INBOX:4 again and look at the calendar again first');
+    expect(note).not.toContain('It was not an email');
+    expect(note).toContain('That chat and that email id are only for the question just above');
+  });
+
+  it('email-only notes are unchanged', () => {
+    expect(fold([{ name: 'mail_read', args: { id: 'INBOX:29' }, out: 'x' }])).toBe(quarantineNote(['INBOX:29']));
+  });
+
+  it('the prompt sends a Signal follow-up back to signal_read, not mail', () => {
+    const p = chatSystemPrompt(ctx);
+    expect(p).toContain('or signal_read with the Signal chat it names');
+    expect(p).toContain('look there again, never in mail');
   });
 });
 

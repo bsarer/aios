@@ -127,6 +127,7 @@ async function main(): Promise<void> {
     await page.goto(server.url);
     await page.waitForSelector('#name');
     check((await page.inputValue('#name')) === 'John', 'the name comes from the account');
+    check(await page.isHidden('#save-exit'), 'first-run setup has no Save and exit');
     check((await page.inputValue('#tz')) === 'Europe/Istanbul', 'the timezone comes from the computer');
     await page.fill('#name', '');
     await next(page);
@@ -324,6 +325,51 @@ async function main(): Promise<void> {
     await leave.waitForTimeout(150);
     check(state.exits === 1 && state.done === 1, 'the second press closes the window without opening the chat');
     check(JSON.stringify(state.config) === saved, 'Exit saved nothing');
+
+    console.log('Save and exit');
+    const quick = await browser.newPage();
+    quick.on('pageerror', (e) => errors.push(e.message));
+    await quick.goto(server.url);
+    await quick.waitForSelector('#name');
+    check(await quick.isVisible('#save-exit') && (await quick.isDisabled('#save-exit')), 'Settings shows Save and exit, off until something changes');
+    await quick.click('nav button:has-text("AI")');
+    await quick.fill('#model', 'some/other-model');
+    await quick.click('nav button:has-text("Folders")');
+    check(await quick.isEnabled('#save-exit'), 'a change turns Save and exit on');
+    if (shots) await quick.screenshot({ path: join(shots, 'settings-save-and-exit.png') });
+    await quick.click('#save-exit');
+    check((await quick.isVisible('#model')) && (await quick.textContent('#err')) === 'Press Test key first.' && JSON.stringify(state.config) === saved, 'Save and exit stops at a step whose check isn’t met, and saves nothing');
+    await quick.fill('#model', 'anthropic/claude-haiku-5.5');
+    await quick.click('nav button:has-text("Folders")');
+    await quick.uncheck('[id="f-~/Projects"]');
+    await quick.click('#save-exit');
+    await quick.waitForSelector('h1:has-text("Saved")');
+    if (shots) await quick.screenshot({ path: join(shots, 'settings-saved.png') });
+    await until(async () => state.exits === 2);
+    check(!state.config?.files.roots.includes('~/Projects') && state.config?.files.roots.includes('~/Documents') === true, 'Save and exit saves from the middle of Settings');
+    check(state.secrets.get('keyring:model-chat') === FAKE_KEY && state.installs === 3 && state.done === 1, 'it keeps the stored key, saves like Save, and closes without opening the chat');
+    check(!(await quick.isVisible('#save-exit')) && !(await quick.isVisible('#next')), 'nothing is left to press after saving');
+
+    console.log('Save and exit with photos');
+    const photos = await browser.newPage();
+    photos.on('pageerror', (e) => errors.push(e.message));
+    await photos.goto(server.url);
+    await photos.waitForSelector('#name');
+    await photos.click('nav button:has-text("Wallpaper")');
+    await photos.waitForSelector('[data-testid="photo-grid"]');
+    check(await photos.isDisabled('#save-exit'), 'looking at the photos changes nothing');
+    await photos.locator('.photo-pick').nth(1).click();
+    check(await photos.isEnabled('#save-exit'), 'ticking a photo turns Save and exit on');
+    await photos.click('#save-exit');
+    await photos.waitForSelector('h1:has-text("Saved")');
+    await until(async () => state.exits === 3);
+    check(state.picks.read()?.photos.length === 3 && state.config?.frames.pick === 'chosen', 'Save and exit saves the photos picked');
+
+    const last = await browser.newPage();
+    await last.goto(server.url);
+    await last.waitForSelector('#name');
+    await last.click('nav button:has-text("Finish")');
+    check((await last.isHidden('#save-exit')) && (await last.textContent('#next')) === 'Save', 'the last step has Save only');
     check(errors.length === 0, `no page errors${errors.length ? `: ${errors.join('; ')}` : ''}`);
   } finally {
     await browser.close();

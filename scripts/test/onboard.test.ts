@@ -549,3 +549,66 @@ describe('R2 window: no old setup pages come back', () => {
     expect(existsSync(b)).toBe(true);
   });
 });
+
+describe('R2 window: only one setup or Settings window at a time', () => {
+  const setup = async () => {
+    const { mkdtemp } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    return mkdtemp(join(tmpdir(), 'aios-lock-'));
+  };
+
+  it('lets a second one in only after the first lets go, and shows the open one instead', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { LOCK_FILE, takeSetupLock } = await import('../src/onboard/single.js');
+    const dir = await setup();
+    const running = new Set([100]);
+    const probes = { runningSetup: (pid: number) => running.has(pid) };
+
+    const first = await takeSetupLock(dir, 100, probes);
+    expect(first.held).toBe(true);
+    expect(await readFile(join(dir, LOCK_FILE), 'utf8')).toBe('100\n');
+    expect(await takeSetupLock(dir, 200, probes)).toEqual({ held: false, by: 100 });
+
+    if (first.held) await first.release();
+    const second = await takeSetupLock(dir, 200, probes);
+    expect(second.held).toBe(true);
+    expect(await readFile(join(dir, LOCK_FILE), 'utf8')).toBe('200\n');
+  });
+
+  it('takes over a lock left by a setup that is gone, and never removes another one’s lock', async () => {
+    const { existsSync } = await import('node:fs');
+    const { readFile, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { LOCK_FILE, takeSetupLock } = await import('../src/onboard/single.js');
+    const dir = await setup();
+    const path = join(dir, LOCK_FILE);
+    const probes = { runningSetup: () => false };
+
+    await writeFile(path, '4242\n');
+    const a = await takeSetupLock(dir, 300, probes);
+    expect(a.held).toBe(true);
+    await writeFile(path, 'not a number');
+    const b = await takeSetupLock(dir, 400, probes);
+    expect(b.held).toBe(true);
+    // a's lock was taken over by b: a letting go leaves b's alone.
+    if (a.held) await a.release();
+    expect(await readFile(path, 'utf8')).toBe('400\n');
+    if (b.held) await b.release();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('brings the open window to the front with fixed words only, and copes without Hyprland', async () => {
+    const { focusSetupWindow } = await import('../src/onboard/single.js');
+    const calls: [string, readonly string[]][] = [];
+    expect(await focusSetupWindow(async (c, a) => void calls.push([c, a]))).toBe(true);
+    expect(calls).toEqual([['hyprctl', ['dispatch', 'focuswindow', 'class:org.aios.setup']]]);
+    expect(await focusSetupWindow(async () => { throw new Error('hyprctl: not found'); })).toBe(false);
+  });
+
+  it('doesn’t count a process that isn’t running', async () => {
+    const { realLockProbes } = await import('../src/onboard/single.js');
+    expect(realLockProbes.runningSetup(2 ** 22 + 12345)).toBe(false);
+  });
+});

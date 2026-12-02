@@ -85,7 +85,7 @@
 </div>
 <footer>
   <div class="row fixed"><button class="btn ghost" id="exit" type="button">Exit</button><button class="btn" id="back" type="button">Back</button></div>
-  <div class="row fixed"><span class="err" id="err" role="alert"></span><button class="btn primary" id="next" type="button">Next</button></div>
+  <div class="row fixed"><span class="err" id="err" role="alert"></span><button class="btn" id="save-exit" type="button" hidden>Save and exit</button><button class="btn primary" id="next" type="button">Next</button></div>
 </footer>
 <script nonce="{{NONCE}}">
 (() => {
@@ -136,8 +136,7 @@
     return `${n} of ${P.count} ${P.count === 1 ? 'photo' : 'photos'} picked`;
   }
 
-  function okToLeave() {
-    const s = STEPS[step][0];
+  function okToLeave(s = STEPS[step][0]) {
     if (s === 'welcome') return A.name.trim() ? '' : 'Type the name Astra should call you.';
     if (s === 'ai') {
       if (!A.ai.model.trim()) return 'Choose a model.';
@@ -197,7 +196,7 @@
   const views = {
     welcome: () => [
       el('h1', { text: editing ? 'Astra settings' : 'Welcome to Astra' }),
-      el('p', { class: 'lead', text: editing ? 'Change any answer, then press Save on the last step. Keys you leave empty stay as they are.' : 'Astra is a chat that runs your computer. Setup takes about five minutes. You choose what it can reach, and you can change every answer later with astra settings.' }),
+      el('p', { class: 'lead', text: editing ? 'Change any answer, then press Save and exit. Keys you leave empty stay as they are.' : 'Astra is a chat that runs your computer. Setup takes about five minutes. You choose what it can reach, and you can change every answer later with astra settings.' }),
       ...field('What should Astra call you?', bind(A, 'name', { id: 'name', type: 'text', autocomplete: 'given-name', maxlength: 60 })),
       ...field('Timezone', bind(A, 'timezone', { id: 'tz', type: 'text', maxlength: 64 }), 'From this computer. Change it only if it is wrong.'),
       el('div', { class: 'note', text: "Passwords and keys go into this computer's keyring, never into a file. Astra only works on this computer." }),
@@ -426,12 +425,14 @@
               T.photosTouched = true;
               e.currentTarget.setAttribute('aria-pressed', String(P.picked.has(i)));
               count.textContent = pickedLine(P);
+              saveExitButton();
             } }, el('img', { src: base + 'api/frames-photo/' + i + '?v=' + P.version, alt: '', loading: 'lazy', draggable: 'false' })));
             const setAll = (on) => {
               P.picked = new Set(on ? tiles.map((_, i) => i) : []);
               T.photosTouched = true;
               tiles.forEach((t, i) => t.setAttribute('aria-pressed', String(P.picked.has(i))));
               count.textContent = pickedLine(P);
+              saveExitButton();
             };
             return [
               P.count ? el('div', { class: 'photo-tools' }, count,
@@ -489,6 +490,7 @@
   function render() {
     rail();
     exitLabel();
+    saveExitButton();
     $('#main').replaceChildren(...views[STEPS[step][0]]().flat(2).filter(Boolean));
     const last = step === STEPS.length - 1;
     $('#back').hidden = step === 0 || (last && T.finished && T.finished.ok);
@@ -499,15 +501,52 @@
     next.textContent = editing ? 'Save' : 'Start Astra';
     next.onclick = async () => {
       next.disabled = true; next.textContent = 'Setting up…';
-      const P = photosFor();
-      const body = { ...A, frames: { ...A.frames, ...(A.frames.pick === 'chosen' && P && (T.photosTouched || P.picked.size) ? { chosen: { version: P.version, photos: [...P.picked] } } : {}) }, ai: { provider: A.ai.provider, model: A.ai.model, key: A.ai.key, ...(A.ai.provider === 'other' ? { baseUrl: A.ai.baseUrl } : {}) },
-        mail: { address: A.mail.address, password: A.mail.password, ...(T.mailProvider === null ? { imap: num(A.mail.imap), smtp: num(A.mail.smtp) } : {}) } };
-      T.finished = await call('finish', body);
-      if (T.finished.ok) { A.ai.key = ''; A.mail.password = ''; }
-      else if (T.finished.step) { const i = STEPS.findIndex(([id]) => id === T.finished.step); if (i >= 0) { step = i; $('#err').textContent = T.finished.message; } }
+      await finish();
       render();
     };
   }
+
+  // Start Astra, Save, and Save and exit all save through this one call.
+  async function finish() {
+    // Photos ticked in this window go by their numbers in the listing; Astra turns them back into files.
+    const P = photosFor();
+    const body = { ...A, frames: { ...A.frames, ...(A.frames.pick === 'chosen' && P && (T.photosTouched || P.picked.size) ? { chosen: { version: P.version, photos: [...P.picked] } } : {}) }, ai: { provider: A.ai.provider, model: A.ai.model, key: A.ai.key, ...(A.ai.provider === 'other' ? { baseUrl: A.ai.baseUrl } : {}) },
+      mail: { address: A.mail.address, password: A.mail.password, ...(T.mailProvider === null ? { imap: num(A.mail.imap), smtp: num(A.mail.smtp) } : {}) } };
+    T.finished = await call('finish', body);
+    if (T.finished.ok) { A.ai.key = ''; A.mail.password = ''; }
+    else if (T.finished.step) { const i = STEPS.findIndex(([id]) => id === T.finished.step); if (i >= 0) { step = i; $('#err').textContent = T.finished.message; } }
+  }
+
+  // Settings only: save from any step once something changed, then close. Every step's checks
+  // still apply; the first one that isn't met is shown, as Next would.
+  let savingExit = false;
+  function saveExitButton() {
+    const b = $('#save-exit');
+    b.hidden = !editing || step === STEPS.length - 1 || !!(T.finished && T.finished.ok);
+    b.disabled = savingExit || (JSON.stringify(A) === initial && !T.photosTouched);
+  }
+  $('#save-exit').onclick = async () => {
+    for (let i = 0; i < STEPS.length - 1; i++) {
+      const why = okToLeave(STEPS[i][0]);
+      if (why) { step = i; seen = Math.max(seen, i); render(); $('#err').textContent = why; return; }
+    }
+    savingExit = true; $('#err').textContent = '';
+    for (const id of ['#exit', '#back', '#next']) $(id).disabled = true;
+    $('#save-exit').textContent = 'Saving…'; saveExitButton();
+    await finish();
+    savingExit = false; $('#save-exit').textContent = 'Save and exit';
+    if (!T.finished.ok) {
+      const at = T.finished.step ? T.finished.message : '';
+      render();
+      $('#err').textContent = at || T.finished.message || 'Couldn’t save.';
+      return;
+    }
+    $('#exit').hidden = true; $('#back').hidden = true; $('#next').hidden = true; saveExitButton();
+    for (const b of document.querySelectorAll('#rail button')) b.disabled = true;
+    $('#main').replaceChildren(el('h1', { text: 'Saved' }), el('ul', {}, T.finished.did.map((d) => el('li', { text: d }))), el('p', { class: 'lead', text: 'This window closes now.' }));
+    setTimeout(() => { void call('exit', {}); }, 1500);
+  };
+  for (const ev of ['input', 'change']) document.addEventListener(ev, () => setTimeout(saveExitButton));
   $('#back').onclick = () => go(Math.max(0, step - 1));
 
   // Exit closes the window and saves nothing: only Start Astra or Save writes settings.

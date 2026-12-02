@@ -6,6 +6,7 @@
  * from the existing config. Pure, so it is unit-tested (scripts/test/onboard.test.ts).
  */
 import { AiosConfig, DEFAULT_PORT, EmbeddingsConfig, KnowledgeConfig, LocalModelConfig, ModelRoleConfig, type SecretRef, SIGNAL_NUMBER, SpeechConfig, WallpaperDim } from '@aios/shared';
+import { FRAMES_MAX_PHOTOS } from '@aios/core';
 import { z } from 'zod';
 
 export const MAIL_PASSWORD_REF: SecretRef = 'keyring:mail';
@@ -128,6 +129,16 @@ export const SetupAnswers = z.strictObject({
       enabled: z.boolean(),
       folder: z.string().trim().max(300).regex(/^(~|~\/[^\0\p{Cc}]+|\/[^\0\p{Cc}]*)$/u, 'Type a folder such as ~/Pictures'),
       count: z.int().min(1).max(3),
+      /** All photos in the folder, or only the ones picked in this window (or picked before). */
+      pick: z.enum(['all', 'chosen']).default('all'),
+      skipScreenshots: z.boolean().default(true),
+      /**
+       * Photos ticked in this window: numbers in the listing the window was given (POST
+       * frames-photos), and that listing's version. Code turns them back into files at Finish.
+       */
+      chosen: z
+        .strictObject({ version: z.string().regex(/^[0-9a-f]{12}$/), photos: z.array(z.int().min(0).max(FRAMES_MAX_PHOTOS - 1)).max(FRAMES_MAX_PHOTOS) })
+        .optional(),
     })
     .optional(),
 });
@@ -147,6 +158,8 @@ export interface FoundApps {
   signal?: string | null;
   /** An Ollama embedding model, for finding files by meaning (F3). */
   embed?: string | null;
+  /** An Ollama model that can see pictures, for describing photos in the file index. */
+  vision?: string | null;
 }
 
 export interface BuiltSetup {
@@ -188,7 +201,10 @@ export function buildConfig(
     chat,
     triage: { ...chat },
     nightly: { ...chat },
-    ...(a.local ? { local: LocalModelConfig.parse({ ...(existing?.models.local ?? {}), model: a.local }) } : {}),
+    // Photos: a vision model is kept when set, else taken from Ollama when it has one.
+    ...(a.local
+      ? { local: LocalModelConfig.parse({ ...(found.vision ? { visionModel: found.vision } : {}), ...(existing?.models.local ?? {}), model: a.local }) }
+      : {}),
   };
 
   // Mail: the address is the sign-in name; known providers need no servers.
@@ -236,7 +252,7 @@ export function buildConfig(
     video: { ...(base?.video ?? {}), enabled: a.apps.video && !!found.mpv, ...(found.mpv ? { player: found.mpv } : {}) },
     builder: { ...(base?.builder ?? {}), enabled: a.apps.builder && !!found.claude, ...(found.claude ? { command: found.claude } : {}) },
     ui: { ...(base?.ui ?? { port: DEFAULT_PORT }), kiosk: a.desktop.autostart, fade: a.chat.fade },
-    ...(a.frames ? { frames: { ...(base?.frames ?? {}), enabled: a.frames.enabled, folder: a.frames.folder, count: a.frames.count } } : {}),
+    ...(a.frames ? { frames: { ...(base?.frames ?? {}), enabled: a.frames.enabled, folder: a.frames.folder, count: a.frames.count, pick: a.frames.pick, skipScreenshots: a.frames.skipScreenshots } } : {}),
     screen: { ...(base?.screen ?? {}), monitor: a.monitor },
     signal: signalSection(a, base, found, signalLinked),
     knowledge: knowledgeSection(base, preset, prevChat?.baseUrl === baseUrl),
@@ -292,7 +308,7 @@ export function summarize(c: AiosConfig | null, presets: Record<string, Provider
     apps: { docs: c.docs.enabled, video: c.video.enabled, builder: c.builder.enabled, voice: !!c.models.speech },
     autostart: c.ui.kiosk,
     fade: c.ui.fade,
-    frames: { enabled: c.frames.enabled, folder: c.frames.folder, count: c.frames.count },
+    frames: { enabled: c.frames.enabled, folder: c.frames.folder, count: c.frames.count, pick: c.frames.pick, skipScreenshots: c.frames.skipScreenshots },
     calendar: !!c.calendar,
     signal: { enabled: c.signal.enabled, account: c.signal.account ?? null },
     monitor: c.screen.monitor,

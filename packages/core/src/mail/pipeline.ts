@@ -23,7 +23,8 @@ export interface PipelineOptions {
   state: MailState;
   model: TriageModel;
   post: (item: ChatItem) => void;
-  notice: (level: 'info' | 'warning' | 'error', text: string) => void;
+  /** 'note' passes above the message box (Agent.notice); the others stay in the chat. */
+  notice: (level: 'note' | 'info' | 'warning' | 'error', text: string) => void;
   isPaused: () => boolean;
   timeZone: string;
   batchWindowMs: number;
@@ -121,7 +122,7 @@ export class MailPipeline {
         const items = await triage(this.o.model, batch, this.o.role);
         timed('ok');
         batch.forEach((e, i) => this.o.state.saveTriage(e.messageId, items[i]!));
-        if (this.failing || this.capped) this.o.notice('info', 'Mail summaries are working again.');
+        if (this.failing || this.capped) this.o.notice('note', 'Mail summaries are working again.');
         this.failing = false;
         this.capped = false;
       } catch (err) {

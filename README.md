@@ -190,6 +190,12 @@ The chat looks after files in your folders (F1), by default `~/Documents`, `~/Do
   - The first start after updating reads every file again to fill in their text; descriptions you already have are kept.
   - **`/reindex`:** reads everything again and says how far the index is.
   - **Safety:** descriptions are written from files that can come from anyone, so they reach the chat as outside text, and the model that writes them has no tools.
+- **Photos, dates and media:** "the photo of the receipt from the hardware store", "beach photos from last July", "the PDF I made in March".
+  - **Photos are described on this computer only,** by a local model that can see pictures (PNG and JPEG, up to 20 MB), sharing the 200-a-day allowance. The Local add-on pulls `qwen3-vl:4b` (3.3 GB) and setup turns it on; by hand: `ollama pull qwen3-vl:4b`, then `visionModel = "qwen3-vl:4b"` under `[models.local]`. `[files] pictures = false` turns it off. Pictures never go to a cloud model: the model client refuses them for any other role.
+  - **Created:** the date a file states about itself (a photo's EXIF "taken" date, a PDF's or Word/Excel file's creation date), else the earlier of the disk's dates, since a download or copy gets a new one. Search results and file info show it, and the chat can filter on it.
+  - **Videos and audio** are their own types (by their bytes), so "my videos from last summer" filters on them. What's in a video isn't described yet.
+  - **File info** shows everything the index keeps: description, keywords, tags and dates.
+  - The first start after updating reads PDFs, Office files, pictures and unknown files again for their dates and types; descriptions are kept.
 
 Settings: `[files]` `enabled`, `roots` (default `["~/Documents", "~/Downloads"]`), `saveTo` (default `~/Downloads`), `index` (default true), `summaries` (default true; false keeps facts and tags only, with no model calls), `summariesPerDay` (default 200), `maxIndexedFiles` (default 20000).
 

@@ -85,7 +85,7 @@ import { Keyring } from './secrets/keyring.js';
 import { createServer } from './server.js';
 import { Dictation } from './speech/dictation.js';
 import { Personality } from './personality.js';
-import { PhotoFrames } from './frames.js';
+import { FramePickFile, PhotoFrames } from './frames.js';
 import { Wallpaper, wallpaperSamples } from './wallpaper.js';
 import { FeedbackLog } from './feedback.js';
 import { Shell } from './shell.js';
@@ -362,6 +362,8 @@ async function main(): Promise<void> {
         embedder,
         model: config.files.summaries ? model : undefined,
         summaryRole: roleFor(config, 'fileSummaries', 'triage'),
+        // Pictures: only the local vision model, so photos stay on this computer.
+        pictures: config.files.pictures && config.models.local?.visionModel ? { describer: model, model: config.models.local.visionModel } : undefined,
         store,
         audit,
         timeZone: config.user.timezone,
@@ -398,7 +400,7 @@ async function main(): Promise<void> {
           return `A card for the ${card.fileKind === 'word' ? 'Word' : 'Excel'} file is in the chat; the user opens it with its Open button. Say so in one line.`;
         }
       : undefined;
-    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
+    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, index: catalog, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
   }
   for (const t of systemTools({ controls, actions: systemActions, extra: apps })) tools.register(t);
   const buildLog = new BuildLog(store);
@@ -655,7 +657,7 @@ async function main(): Promise<void> {
       })
     : undefined;
   if (routineFolder && routineActions) for (const t of routineTools({ folder: routineFolder, actions: routineActions, post: (item) => shell?.agent.post(item) })) tools.register(t);
-  const frames = config.frames.enabled ? new PhotoFrames({ config: config.frames }) : undefined;
+  const frames = config.frames.enabled ? new PhotoFrames({ config: config.frames, picks: new FramePickFile(join(configDir(), 'frames.json')) }) : undefined;
   // Moving mail to Trash and unsubscribing: a card, then the user's click (mail/actions.ts).
   const browser = createBrowserOpener(config.web.browser);
   const mailActions = new MailActions({
@@ -789,7 +791,7 @@ async function main(): Promise<void> {
         audit.append({ kind: 'mail', event: 'error', detail });
         shell.agent.notice('warning', `I can't reach your mailbox: ${detail}. I'll keep retrying.`);
       }
-      if (status === 'connected' && mailProblem) shell.agent.notice('info', 'Connected to your mailbox again.');
+      if (status === 'connected' && mailProblem) shell.agent.notice('note', 'Connected to your mailbox again.');
       mailProblem = status === 'error' ? (detail ?? 'error') : status === 'connected' ? '' : mailProblem;
     },
   });

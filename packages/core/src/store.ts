@@ -121,6 +121,9 @@ const MIGRATIONS = [
   `CREATE TABLE IF NOT EXISTS mail_actions (id TEXT PRIMARY KEY, spec TEXT NOT NULL, card TEXT NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL,
                                            result TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
    CREATE INDEX IF NOT EXISTS mail_actions_state ON mail_actions(state);`,
+  // File dates and kinds: PDFs, Office files and pictures are read again for the date they state
+  // (creation date, EXIF), and files of no known kind to find videos and audio. Descriptions stay.
+  `UPDATE file_index SET facts_state = 'pending' WHERE kind IN ('pdf', 'word', 'sheet', 'image', 'other');`,
 ];
 
 export interface UsageRow {

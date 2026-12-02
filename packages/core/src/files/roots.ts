@@ -7,11 +7,12 @@
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { videoFormat } from '../video/play.js';
 
 export class FilePathError extends Error {}
 
 /** What a file is, decided by its first bytes (and, for Office files and text, its name too). */
-export type FileKind = 'folder' | 'pdf' | 'image' | 'word' | 'sheet' | 'text' | 'other';
+export type FileKind = 'folder' | 'pdf' | 'image' | 'word' | 'sheet' | 'text' | 'video' | 'audio' | 'other';
 
 export interface FileEntry {
   /** Real path on disk, inside a root. */
@@ -202,7 +203,20 @@ export function kindOfBytes(b: Buffer, name: string): FileKind {
   if (sig([0x89, 0x50, 0x4e, 0x47]) || sig([0xff, 0xd8, 0xff]) || b.subarray(0, 4).toString('latin1') === 'GIF8' || (b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP')) return 'image';
   if (sig([0x50, 0x4b, 0x03, 0x04])) return ext === '.docx' ? 'word' : ext === '.xlsx' ? 'sheet' : 'other';
   if (TEXT_EXT.has(ext) && !b.includes(0)) return 'text';
+  if (audioBytes(b)) return 'audio';
+  if (videoFormat(b)) return 'video';
   return 'other';
 }
 
-export const KIND_TEXT: Record<FileKind, string> = { folder: 'folder', pdf: 'PDF', image: 'picture', word: 'Word', sheet: 'Excel', text: 'text', other: 'file' };
+/** MP3, FLAC, WAV, M4A and Ogg Vorbis/Opus by their first bytes (an Ogg stream with video in it is a video). */
+function audioBytes(b: Buffer): boolean {
+  const text = (i: number, n: number) => b.subarray(i, i + n).toString('latin1');
+  if (text(0, 3) === 'ID3' || text(0, 4) === 'fLaC') return true;
+  if (text(0, 4) === 'RIFF' && text(8, 4) === 'WAVE') return true;
+  if (text(4, 4) === 'ftyp' && ['M4A ', 'M4B ', 'M4P '].includes(text(8, 4))) return true;
+  if (text(0, 4) === 'OggS') return (b.includes('OpusHead') || b.includes('\u0001vorbis')) && !b.includes('theora');
+  // An MPEG audio frame: 11 sync bits, then a layer that isn't "reserved".
+  return b.length >= 4 && b[0] === 0xff && (b[1]! & 0xe0) === 0xe0 && (b[1]! & 0x06) !== 0;
+}
+
+export const KIND_TEXT: Record<FileKind, string> = { folder: 'folder', pdf: 'PDF', image: 'picture', word: 'Word', sheet: 'Excel', text: 'text', video: 'video', audio: 'audio', other: 'file' };

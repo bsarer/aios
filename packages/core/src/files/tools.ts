@@ -13,6 +13,8 @@ import type { RegisteredTool, ToolContext, ToolResult } from '../tools/registry.
 import { nameText, sanitize, wrapUntrusted } from '../untrusted.js';
 import { videoFormatOf } from '../video/play.js';
 import type { FileActions } from './actions.js';
+import type { FileCatalog } from './catalog.js';
+import { createdText } from './search-tools.js';
 import { checkFileName, exists, type FileEntry, FilePathError, type FileRoots, KIND_TEXT, kindOf } from './roots.js';
 
 /** Characters of a file handed to the model per call, as for doc_read. */
@@ -29,6 +31,8 @@ export interface FileToolsOptions {
   showDocument?: (path: string) => Promise<string>;
   /** V1: video_play is there, so a video file is sent to it. */
   videos?: boolean;
+  /** F2: the file index, so file_info shows what it knows (description, keywords, tags, the date the file states). */
+  index?: Pick<FileCatalog, 'get'> | undefined;
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -95,7 +99,17 @@ export function fileTools(o: FileToolsOptions): RegisteredTool[] {
         asked(async () => {
           const f = await o.roots.resolve((args as { path: string }).path);
           const k = await kindOf(f);
-          const facts = [`Path: ${f.display}`, `Type: ${KIND_TEXT[k]}`, ...(f.isDir ? [] : [`Size: ${sizeText(f.bytes)}`]), `Created: ${day(f.birthtimeMs)}`, `Modified: ${day(f.mtimeMs)}`];
+          const facts = [`Path: ${f.display}`, `Type: ${KIND_TEXT[k]}`, ...(f.isDir ? [] : [`Size: ${sizeText(f.bytes)}`]), `Created on disk: ${day(f.birthtimeMs)}`, `Modified: ${day(f.mtimeMs)}`];
+          const known = f.isDir ? null : o.index?.get(f.path);
+          if (known && known.bytes === f.bytes && known.mtimeMs === f.mtimeMs) {
+            const made = createdText(known);
+            if (made) facts.push(`First made: ${made}${known.facts?.created ? ' (as the file states)' : ''}`);
+            if (known.facts?.title) facts.push(`Title: ${known.facts.title}`);
+            if (known.facts?.author) facts.push(`Author: ${known.facts.author}`);
+            facts.push(known.summary ? `About: ${known.summary}` : 'About: not described yet');
+            if (known.keywords.length) facts.push(`Keywords: ${known.keywords.join(', ')}`);
+            if (known.tags.length) facts.push(`Tags: ${known.tags.join(', ')}`);
+          } else if (!f.isDir && o.index) facts.push('Not in the file index yet.');
           return { content: wrap(f.display, facts.join('\n'), 4000), audit: { path: f.path } };
         }),
     },
@@ -110,7 +124,7 @@ export function fileTools(o: FileToolsOptions): RegisteredTool[] {
             if (!o.showDocument) return 'Error: Word and Excel files are turned off in config [docs].';
             return { content: await o.showDocument(f.path), audit: { path: f.path, kind: k } };
           }
-          if (k === 'other' && o.videos && (await videoFormatOf(f.path))) return { content: playInstead(f.display), audit: { path: f.path, kind: 'video' } };
+          if (k === 'video' && o.videos && (await videoFormatOf(f.path))) return { content: playInstead(f.display), audit: { path: f.path, kind: 'video' } };
           if (k !== 'pdf' && k !== 'image' && k !== 'text') return { content: `Error: this ${KIND_TEXT[k]} can't be shown in the chat; only PDFs, pictures, text, Word and Excel files can.`, audit: { path: f.path, kind: k } };
           if (f.bytes > MAX_ATTACHMENT_BYTES) return `Error: it is larger than ${sizeText(MAX_ATTACHMENT_BYTES)}, too large to show here.`;
           const card = o.viewer.showFile(f, k);
@@ -128,8 +142,8 @@ export function fileTools(o: FileToolsOptions): RegisteredTool[] {
           const k = await kindOf(f);
           if (k === 'word') return `Error: ${nameText(f.display)} is a Word file; use doc_read.`;
           if (k === 'sheet') return `Error: ${nameText(f.display)} is an Excel file; use sheet_read.`;
-          if (k === 'image') return `Error: ${nameText(f.display)} is a picture. You cannot see pictures; call file_show so the user can.`;
-          if (k === 'other' && o.videos && (await videoFormatOf(f.path))) return playInstead(f.display);
+          if (k === 'image') return `Error: ${nameText(f.display)} is a picture. You cannot see pictures; file_info gives its stored description when there is one, and file_show lets the user see it.`;
+          if (k === 'video' && o.videos && (await videoFormatOf(f.path))) return playInstead(f.display);
           if (k !== 'pdf' && k !== 'text') return `Error: ${nameText(f.display)} is not a PDF or text file, so its text can't be read.`;
           if (f.bytes > MAX_ATTACHMENT_BYTES) return `Error: it is larger than ${sizeText(MAX_ATTACHMENT_BYTES)}, too large to read here.`;
           const bytes = await readFile(f.path);

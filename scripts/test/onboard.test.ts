@@ -1,5 +1,9 @@
 /** R2: the setup window's answers, checks and server, with fakes only. Never a real keyring, mailbox or provider. */
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FramePickFile } from '@aios/core';
 import { AiosConfig, type SecretRef } from '@aios/shared';
 import { describe, expect, it } from 'vitest';
 import providers from '../providers.json' with { type: 'json' };
@@ -34,6 +38,15 @@ describe('R2 answers: only what needs the person is asked', () => {
     expect(serversFor('a@firm.com', ['mx.firm.com'])).toBeNull();
     expect(serversFor('a@notgoogle.com.evil', ['google.com.evil'])).toBeNull();
     expect(GMAIL).toEqual({ provider: 'gmail', imap: { host: 'imap.gmail.com', port: 993 }, smtp: { host: 'smtp.gmail.com', port: 465 } });
+  });
+
+  it('turns on photo descriptions with the local model when Ollama has a picture model, and keeps one already set', () => {
+    const local = buildConfig(answers({ local: 'qwen3:4b' }), null, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config;
+    expect(local.models.local).toMatchObject({ model: 'qwen3:4b', visionModel: 'qwen3-vl:4b' });
+    expect(buildConfig(answers({ local: 'qwen3:4b' }), null, presets, all, GMAIL).config.models.local?.visionModel).toBeUndefined();
+    expect(buildConfig(answers(), null, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config.models.local).toBeUndefined();
+    const before = { ...local, models: { ...local.models, local: { ...local.models.local!, visionModel: 'llava:7b' } } };
+    expect(buildConfig(answers({ local: 'qwen3:4b', ai: { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', key: '' } }), before, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config.models.local?.visionModel).toBe('llava:7b');
   });
 
   it('drops the spaces Google shows in an app password, and only for Gmail', () => {
@@ -126,9 +139,12 @@ describe('R2 answers: only what needs the person is asked', () => {
 
   it('turns photo frames on from the Wallpaper step, and keeps them as they were when the step sends nothing', () => {
     const none = buildConfig(answers(), null, presets, all, GMAIL).config;
-    expect(none.frames).toEqual({ enabled: false, folder: '~/Pictures', count: 2, minutes: 15 });
+    expect(none.frames).toEqual({ enabled: false, folder: '~/Pictures', count: 2, minutes: 15, pick: 'all', skipScreenshots: true });
     const on = buildConfig(answers({ frames: { enabled: true, folder: '~/Photos/Family', count: 3 } }), null, presets, all, GMAIL).config;
-    expect(on.frames).toEqual({ enabled: true, folder: '~/Photos/Family', count: 3, minutes: 15 });
+    expect(on.frames).toEqual({ enabled: true, folder: '~/Photos/Family', count: 3, minutes: 15, pick: 'all', skipScreenshots: true });
+    const picked = buildConfig(answers({ frames: { enabled: true, folder: '~/Photos/Family', count: 3, pick: 'chosen', skipScreenshots: false } }), null, presets, all, GMAIL).config;
+    expect(picked.frames).toMatchObject({ pick: 'chosen', skipScreenshots: false });
+    expect(summarize(picked, presets)).toMatchObject({ frames: { pick: 'chosen', skipScreenshots: false } });
     expect(summarize(on, presets)).toMatchObject({ frames: { enabled: true, folder: '~/Photos/Family', count: 3 } });
     const slower = AiosConfig.parse({ ...on, frames: { ...on.frames, minutes: 60 } });
     expect(buildConfig(answers({ mail: { address: 'baris@gmail.com', password: '' } }), slower, presets, all, GMAIL).config.frames).toEqual(slower.frames);
@@ -390,6 +406,63 @@ describe('Wallpaper step: only Finish puts the picture behind the chat', () => {
       expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: { ...answers(), frames: { enabled: false, folder: '~/Nope', count: 2 } } })).body)).toMatchObject({ ok: true });
       expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: { ...answers(), frames: { enabled: true, folder: '~/Pictures', count: 1 } } })).body)).toMatchObject({ ok: true });
       expect(t.written.at(-1)!.frames).toMatchObject({ enabled: true, folder: '~/Pictures', count: 1 });
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('lets the window choose photos for the frames by number only, and saves them at Finish', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'aios-setup-photos-'));
+    const home = join(root, 'home');
+    const pics = join(home, 'Pictures');
+    mkdirSync(join(pics, 'Trips'), { recursive: true });
+    mkdirSync(join(root, 'elsewhere'));
+    const png = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(`photo ${n}`)]);
+    writeFileSync(join(pics, 'Grandma at the beach.png'), png(1));
+    writeFileSync(join(pics, 'screenshot-2026-12-01.png'), png(2));
+    writeFileSync(join(pics, 'Trips', 'sea.png'), png(3));
+    writeFileSync(join(root, 'elsewhere', 'outside.png'), png(4));
+    symlinkSync(join(root, 'elsewhere', 'outside.png'), join(pics, 'link.png'));
+    const picks = new FramePickFile(join(root, 'config', 'frames.json'));
+    const t = await serve({ framePicks: picks, home, isFolder: () => true });
+    const frames = (over: Record<string, unknown> = {}) => ({ ...answers(), frames: { enabled: true, folder: '~/Pictures', count: 2, pick: 'chosen', skipScreenshots: true, ...over } });
+    try {
+      // "Only the ones I pick" with nothing picked asks first and writes nothing.
+      const none = JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames() })).body);
+      expect(none).toMatchObject({ ok: false, step: 'wallpaper' });
+      expect(t.written).toEqual([]);
+      const listed = await t.send('/s/tok/api/frames-photos', { method: 'POST', body: { folder: '~/Pictures', skipScreenshots: true } });
+      const list = JSON.parse(listed.body);
+      // Numbers and a version only: no names or paths reach the window. Screenshots and links are left out.
+      expect(list).toMatchObject({ ok: true, count: 2, picked: [], lost: false });
+      expect(listed.body).not.toContain('Grandma');
+      expect(listed.body).not.toContain(pics);
+      const photo = await t.send(`/s/tok/api/frames-photo/0?v=${list.version}`);
+      expect(photo.status).toBe(200);
+      expect(photo.headers['content-type']).toBe('image/png');
+      for (const bad of [`/s/tok/api/frames-photo/2?v=${list.version}`, '/s/tok/api/frames-photo/0?v=000000000000', '/s/tok/api/frames-photo/0', '/s/tok/api/frames-photo/..%2Flink.png?v=' + list.version, '/s/nope/api/frames-photo/0?v=' + list.version])
+        expect((await t.send(bad)).status).toBe(404);
+      expect(JSON.parse((await t.send('/s/tok/api/frames-photos', { method: 'POST', body: { folder: '~/Missing', skipScreenshots: true } })).body)).toMatchObject({ ok: false });
+      expect((await t.send('/s/tok/api/frames-photos', { method: 'POST', body: { folder: '../etc', skipScreenshots: true } })).status).toBe(400);
+      // A stale listing or an empty tick list is refused.
+      expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames({ chosen: { version: '000000000000', photos: [0] } }) })).body)).toMatchObject({ ok: false, step: 'wallpaper' });
+      expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames({ chosen: { version: list.version, photos: [] } }) })).body)).toMatchObject({ ok: false });
+      expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames({ skipScreenshots: false, chosen: { version: list.version, photos: [1] } }) })).body)).toMatchObject({ ok: false });
+      expect(t.written).toEqual([]);
+      const ok = JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames({ chosen: { version: list.version, photos: [1, 1, 99] } }) })).body);
+      expect(ok).toMatchObject({ ok: true });
+      expect(ok.did).toContain('The photo frames will show the photo you picked.');
+      expect(t.written.at(-1)!.frames).toMatchObject({ pick: 'chosen', skipScreenshots: true });
+      const saved = picks.read()!;
+      expect(saved.folder).toBe('~/Pictures');
+      expect(saved.photos).toHaveLength(1);
+      // The window ticks them again from what was saved; Finish without new ticks keeps them.
+      expect(JSON.parse((await t.send('/s/tok/api/frames-photos', { method: 'POST', body: { folder: '~/Pictures', skipScreenshots: true } })).body)).toMatchObject({ picked: [1] });
+      expect(JSON.parse((await t.send('/s/tok/api/finish', { method: 'POST', body: frames() })).body)).toMatchObject({ ok: true });
+      expect(picks.read()).toEqual(saved);
+      // When none of the picked photos are left, the window is told why.
+      rmSync(join(pics, saved.photos[0]!));
+      expect(JSON.parse((await t.send('/s/tok/api/frames-photos', { method: 'POST', body: { folder: '~/Pictures', skipScreenshots: true } })).body)).toMatchObject({ count: 1, picked: [], lost: true });
     } finally {
       await t.s.close();
     }

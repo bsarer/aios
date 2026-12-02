@@ -13,7 +13,7 @@ import type { RegisteredTool, ToolContext, ToolResult } from '../tools/registry.
 import { sizeText } from '../mail/attachments.js';
 import { nameText, sanitize, wrapUntrusted } from '../untrusted.js';
 import type { FileActions } from './actions.js';
-import type { FileCatalog, IndexedFile } from './catalog.js';
+import { createdOf, type FileCatalog, type IndexedFile } from './catalog.js';
 import { type Embedder, type RankedFiles, rankFiles, whyMatched } from './meaning.js';
 import { cardNote, resultsCard, type FileResultsItem } from './results.js';
 import type { FileIndexer } from './indexer.js';
@@ -45,6 +45,13 @@ export function dayStart(date: string, timeZone: string): number {
   return startOfDay(Date.parse(`${date}T12:00:00Z`), timeZone);
 }
 
+/** "created 2024-07-14" (or "taken" for a photo's own date), unless it is the modified day. */
+export function createdText(f: IndexedFile): string {
+  const c = createdOf(f);
+  if (c.from === 'disk' && day(c.ms) === day(f.mtimeMs)) return '';
+  return `${c.from === 'file' && f.kind === 'image' ? 'taken' : 'created'} ${day(c.ms)}`;
+}
+
 export function describeFile(f: IndexedFile, display: string, why?: { why: string; snippet?: string | undefined }): string {
   const facts = [
     KIND_TEXT[f.kind],
@@ -52,6 +59,7 @@ export function describeFile(f: IndexedFile, display: string, why?: { why: strin
     f.facts?.sheets?.length ? `sheets: ${f.facts.sheets.slice(0, 8).join(', ')}` : '',
     f.facts?.width && f.facts.height ? `${f.facts.width}×${f.facts.height}` : '',
     sizeText(f.bytes),
+    createdText(f),
     `modified ${day(f.mtimeMs)}`,
   ].filter(Boolean);
   return [
@@ -87,7 +95,17 @@ export function fileSearchTools(o: FileSearchToolsOptions): RegisteredTool[] {
       untrustedOutput: true,
       handler: (args, ctx) =>
         asked(async () => {
-          const a = args as { query?: string; kinds?: FileKind[]; folder?: string; modifiedAfter?: string; modifiedBefore?: string; limit?: number; card?: boolean };
+          const a = args as {
+            query?: string;
+            kinds?: FileKind[];
+            folder?: string;
+            modifiedAfter?: string;
+            modifiedBefore?: string;
+            createdAfter?: string;
+            createdBefore?: string;
+            limit?: number;
+            card?: boolean;
+          };
           const folder = a.folder ? await o.roots.resolve(a.folder, 'dir') : null;
           const ranked: RankedFiles = await rankFiles(
             {
@@ -96,6 +114,8 @@ export function fileSearchTools(o: FileSearchToolsOptions): RegisteredTool[] {
               folder: folder?.path,
               modifiedAfter: a.modifiedAfter ? dayStart(a.modifiedAfter, o.timeZone) : undefined,
               modifiedBefore: a.modifiedBefore ? dayStart(a.modifiedBefore, o.timeZone) : undefined,
+              createdAfter: a.createdAfter ? dayStart(a.createdAfter, o.timeZone) : undefined,
+              createdBefore: a.createdBefore ? dayStart(a.createdBefore, o.timeZone) : undefined,
               limit: a.limit ?? 15,
             },
             { catalog: o.catalog, embedder: o.embedder, minScore: o.meaningMinScore ?? 0.3, signal: ctx.signal },

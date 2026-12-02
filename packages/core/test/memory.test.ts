@@ -248,7 +248,7 @@ describe('remembering needs a Save click', () => {
 
 describe('memory commands', () => {
   it('/memory shows the profile and facts, /forget removes, /export writes a file', async () => {
-    const { shell, files, lastNotice } = setup();
+    const { shell, files, lastNotice, events } = setup();
     files.addFact('Sara prefers short emails', '2026-10-19', 'chat');
     await shell.handle({ type: 'send', text: '/memory' });
     expect(lastNotice()!.text).toContain('Name: John');
@@ -260,7 +260,8 @@ describe('memory commands', () => {
     expect(readFileSync(path, 'utf8')).toContain('Sara prefers short emails');
 
     await shell.handle({ type: 'send', text: '/forget short emails' });
-    expect(lastNotice()!.text).toBe('Forgotten: Sara prefers short emails');
+    // A passing note, not a chat item.
+    expect(events.at(-1)).toEqual({ type: 'note', text: 'Forgotten: Sara prefers short emails' });
     expect(files.facts()).toEqual([]);
   });
 

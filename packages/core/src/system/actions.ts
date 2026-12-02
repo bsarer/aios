@@ -90,7 +90,8 @@ export interface SystemActionsOptions {
   controls: SystemControls;
   audit: AuditLog;
   show: (item: ChatItem, isNew: boolean) => void;
-  notice: (level: 'info' | 'warning' | 'error', text: string) => void;
+  /** 'note' passes above the message box (Agent.notice); the others stay in the chat. */
+  notice: (level: 'note' | 'info' | 'warning' | 'error', text: string) => void;
   isPaused?: () => boolean;
   clock?: () => number;
   newId?: () => string;
@@ -117,7 +118,7 @@ function card(a: SystemAction): { title: string; confirm: string } {
     case 'bluetooth_forget':
       return { title: `Forget ${q(a.name)} (${a.address})? It will need pairing again to use it.`, confirm: 'Forget' };
     case 'device':
-      return { title: `${a.summary}? This was asked for while I was reading an email or document, so I'm checking with you first.`, confirm: 'Do it' };
+      return { title: `${a.summary}? This was asked for while I was reading a message, email or document, so I'm checking with you first.`, confirm: 'Do it' };
     case 'build_app': {
       const req = a.request.length > 300 ? `${a.request.slice(0, 300)}…` : a.request;
       if (a.fromApp)
@@ -278,7 +279,7 @@ export class SystemActions {
     }
     if (this.o.isPaused?.()) {
       audit({ decision: 'denied', reason: 'paused' });
-      this.o.notice('info', 'I am paused, so I changed nothing. Type /resume, then click again.');
+      this.o.notice('note', 'I am paused, so I changed nothing. Type /resume, then click again.');
       return 'refused';
     }
     if (!this.transition(id, ['pending'], 'running')) {

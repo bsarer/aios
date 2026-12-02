@@ -131,16 +131,37 @@ export class FactReader {
         }
         return { kind, facts: { ...props, sheets }, excerpt, text };
       }
-      case 'image':
-        return { kind, facts: imageSize(await head(f.path, 64 * 1024)), excerpt: null, text: null };
+      case 'image': {
+        const b = await head(f.path, 128 * 1024);
+        const taken = exifTaken(b);
+        return { kind, facts: { ...imageSize(b), ...(taken ? { created: taken } : {}) }, excerpt: null, text: null };
+      }
       default:
         return { kind, facts: {}, excerpt: null, text: null };
     }
   }
 }
 
-/** Title and Author from a PDF's info dictionary, when written as plain strings. */
-export function pdfInfo(bytes: Buffer): Pick<FileFacts, 'title' | 'author'> {
+/**
+ * A date a file states about itself, as milliseconds, only when it is plausible: after 1970 and
+ * not in the future. Dates without a time zone (EXIF) are read as UTC, so the calendar day stays.
+ */
+export function plausibleDate(ms: number, now = Date.now()): number | undefined {
+  return Number.isFinite(ms) && ms > 0 && ms <= now + 86_400_000 ? ms : undefined;
+}
+
+/** A PDF date (D:YYYYMMDDHHmmSS+HH'mm'), or undefined. */
+export function pdfDate(s: string): number | undefined {
+  const m = /^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:([Z+-])(\d{2})?'?(\d{2})?'?)?/.exec(s.trim());
+  if (!m) return undefined;
+  const n = (i: number, d: number) => (m[i] ? Number(m[i]) : d);
+  let ms = Date.UTC(n(1, 0), n(2, 1) - 1, n(3, 1), n(4, 0), n(5, 0), n(6, 0));
+  if (m[7] === '+' || m[7] === '-') ms -= (m[7] === '+' ? 1 : -1) * (n(8, 0) * 60 + n(9, 0)) * 60_000;
+  return plausibleDate(ms);
+}
+
+/** Title, Author and CreationDate from a PDF's info dictionary, when written as plain strings. */
+export function pdfInfo(bytes: Buffer): Pick<FileFacts, 'title' | 'author' | 'created'> {
   const tail = bytes.subarray(Math.max(0, bytes.length - 64 * 1024)).toString('latin1');
   const headText = bytes.subarray(0, 64 * 1024).toString('latin1');
   const find = (key: string) => {
@@ -152,18 +173,22 @@ export function pdfInfo(bytes: Buffer): Pick<FileFacts, 'title' | 'author'> {
     if (raw.startsWith('þÿ')) return clip(Buffer.from(raw.slice(2), 'latin1').swap16().toString('utf16le'));
     return clip(raw);
   };
-  return { title: find('Title'), author: find('Author') };
+  const created = find('CreationDate');
+  const when = created ? pdfDate(created) : undefined;
+  return { title: find('Title'), author: find('Author'), ...(when ? { created: when } : {}) };
 }
 
-/** dc:title and dc:creator from an Office file's docProps/core.xml. */
-export function officeProps(zip: Buffer): Pick<FileFacts, 'title' | 'author'> {
+/** dc:title, dc:creator and dcterms:created from an Office file's docProps/core.xml. */
+export function officeProps(zip: Buffer): Pick<FileFacts, 'title' | 'author' | 'created'> {
   const xml = zipEntry(zip, 'docProps/core.xml', 256 * 1024)?.toString('utf8');
   if (!xml) return {};
   const tag = (name: string) => {
     const m = xml.match(new RegExp(`<${name}(?:\\s[^>]*)?>([^<]{1,2000})</${name}>`));
     return clip(m?.[1]?.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
   };
-  return { title: tag('dc:title'), author: tag('dc:creator') };
+  const created = tag('dcterms:created');
+  const when = created && /^\d{4}-\d{2}-\d{2}/.test(created) ? plausibleDate(Date.parse(created)) : undefined;
+  return { title: tag('dc:title'), author: tag('dc:creator'), ...(when ? { created: when } : {}) };
 }
 
 /** One entry of a ZIP file, read through its central directory; null when absent or odd. */
@@ -222,4 +247,86 @@ export function imageSize(b: Buffer): Pick<FileFacts, 'width' | 'height'> {
     }
   }
   return {};
+}
+
+/**
+ * When a photo was taken, from its EXIF (a JPEG's APP1 segment or a PNG's eXIf chunk):
+ * DateTimeOriginal, else DateTimeDigitized, else DateTime. The offset tags are used when present.
+ */
+export function exifTaken(b: Buffer): number | undefined {
+  const tiff = exifBlock(b);
+  return tiff ? tiffDate(tiff) : undefined;
+}
+
+function exifBlock(b: Buffer): Buffer | null {
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    let p = 2;
+    while (p + 4 <= b.length && b[p] === 0xff) {
+      const marker = b[p + 1]!;
+      if (marker === 0xda || marker === 0xd9) return null;
+      const len = b.readUInt16BE(p + 2);
+      if (marker === 0xe1 && b.subarray(p + 4, p + 10).toString('latin1') === 'Exif\0\0') return b.subarray(p + 10, Math.min(b.length, p + 2 + len));
+      p += 2 + len;
+    }
+    return null;
+  }
+  if (b.length >= 8 && b.readUInt32BE(0) === 0x89504e47) {
+    let p = 8;
+    while (p + 12 <= b.length) {
+      const len = b.readUInt32BE(p);
+      const type = b.subarray(p + 4, p + 8).toString('latin1');
+      if (type === 'eXIf') return b.subarray(p + 8, Math.min(b.length, p + 8 + len));
+      if (type === 'IDAT' || type === 'IEND') return null;
+      p += 12 + len;
+    }
+  }
+  return null;
+}
+
+function tiffDate(t: Buffer): number | undefined {
+  if (t.length < 8) return undefined;
+  const order = t.subarray(0, 2).toString('latin1');
+  if (order !== 'II' && order !== 'MM') return undefined;
+  const le = order === 'II';
+  const u16 = (o: number) => (o + 2 <= t.length ? (le ? t.readUInt16LE(o) : t.readUInt16BE(o)) : -1);
+  const u32 = (o: number) => (o + 4 <= t.length ? (le ? t.readUInt32LE(o) : t.readUInt32BE(o)) : -1);
+  /** The tags of one IFD that hold ASCII text or a pointer, by tag number. */
+  const ifd = (at: number): Map<number, { type: number; count: number; value: number }> => {
+    const tags = new Map<number, { type: number; count: number; value: number }>();
+    const n = u16(at);
+    for (let i = 0; i < Math.min(Math.max(n, 0), 200); i++) {
+      const e = at + 2 + i * 12;
+      if (e + 12 > t.length) break;
+      tags.set(u16(e), { type: u16(e + 2), count: u32(e + 4), value: u32(e + 8) });
+    }
+    return tags;
+  };
+  const ascii = (e: { type: number; count: number; value: number } | undefined) => {
+    if (!e || e.type !== 2 || e.count < 1 || e.count > 64) return undefined;
+    const at = e.count <= 4 ? -1 : e.value;
+    if (at < 0 || at + e.count > t.length) return undefined;
+    return t.subarray(at, at + e.count).toString('latin1').replace(/\0.*$/s, '');
+  };
+  const ifd0 = ifd(u32(4));
+  const exifAt = ifd0.get(0x8769)?.value;
+  const exif = exifAt && exifAt > 0 && exifAt < t.length ? ifd(exifAt) : new Map<number, { type: number; count: number; value: number }>();
+  const pairs: [number, number][] = [
+    [0x9003, 0x9011],
+    [0x9004, 0x9012],
+  ];
+  for (const [tag, offsetTag] of pairs) {
+    const when = exifDate(ascii(exif.get(tag)), ascii(exif.get(offsetTag)));
+    if (when) return when;
+  }
+  return exifDate(ascii(ifd0.get(0x0132)), ascii(exif.get(0x9010)));
+}
+
+/** "2024:07:14 15:32:10" with an optional "+02:00". */
+function exifDate(s: string | undefined, offset: string | undefined): number | undefined {
+  const m = s && /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(s);
+  if (!m || m[1] === '0000') return undefined;
+  let ms = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!);
+  const o = offset && /^([+-])(\d{2}):(\d{2})$/.exec(offset);
+  if (o) ms -= (o[1] === '+' ? 1 : -1) * (+o[2]! * 60 + +o[3]!) * 60_000;
+  return plausibleDate(ms);
 }

@@ -22,6 +22,8 @@ export interface FileFacts {
   width?: number | undefined;
   height?: number | undefined;
   words?: number | undefined;
+  /** When the file says it was made: a PDF's or Office file's creation date, a photo's EXIF date (ms). */
+  created?: number | undefined;
 }
 
 export interface IndexedFile {
@@ -44,6 +46,21 @@ export interface IndexedFile {
 }
 
 export type StepState = 'pending' | 'done' | 'failed' | 'skipped';
+
+/**
+ * When a file was first made, as far as anyone can tell: the date the file itself states (a PDF's,
+ * an Office file's, a photo's), else the earlier of the disk's creation and modification times
+ * (a download or copy gets a new creation time, and some disks have none).
+ */
+export function createdOf(f: Pick<IndexedFile, 'facts' | 'birthtimeMs' | 'mtimeMs'>): { ms: number; from: 'file' | 'disk' } {
+  if (f.facts?.created) return { ms: f.facts.created, from: 'file' };
+  return { ms: f.birthtimeMs > 0 ? Math.min(f.birthtimeMs, f.mtimeMs) : f.mtimeMs, from: 'disk' };
+}
+
+/** The same as createdOf, in SQL over file_index's columns (alias i). */
+const CREATED_SQL = "COALESCE(json_extract(i.facts, '$.created'), CASE WHEN i.birthtime_ms > 0 AND i.birthtime_ms < i.mtime_ms THEN i.birthtime_ms ELSE i.mtime_ms END)";
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 interface Row {
   path: string;
@@ -88,6 +105,9 @@ export interface SearchQuery {
   folder?: string | undefined;
   modifiedAfter?: number | undefined;
   modifiedBefore?: number | undefined;
+  /** When the file was first made (createdOf). */
+  createdAfter?: number | undefined;
+  createdBefore?: number | undefined;
   limit?: number | undefined;
 }
 
@@ -185,7 +205,9 @@ export class FileCatalog {
     const r = this.row(path);
     if (!r) return;
     const f = this.file(r);
-    const details = [f.kind, f.facts?.author, ...(f.facts?.sheets ?? [])].filter(Boolean).join(' ');
+    // The month and year it was made, so "the photos from July 2024" finds them by words too.
+    const made = new Date(createdOf(f).ms);
+    const details = [f.kind, f.facts?.author, ...(f.facts?.sheets ?? []), `${MONTHS[made.getUTCMonth()]} ${made.getUTCFullYear()}`].filter(Boolean).join(' ');
     this.db
       .prepare('INSERT INTO file_fts (path, name, folder, title, keywords, tags, summary, details, body) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(f.path, f.name, f.folder, f.facts?.title ?? '', f.keywords.join(' '), f.tags.join(' '), f.summary ?? '', details, text);
@@ -300,10 +322,18 @@ export class FileCatalog {
     return (this.db.prepare("SELECT * FROM file_index WHERE facts_state = 'pending' ORDER BY mtime_ms DESC LIMIT ?").all(limit) as Row[]).map((r) => this.file(r));
   }
 
-  needingSummary(limit: number): IndexedFile[] {
-    return (this.db.prepare("SELECT * FROM file_index WHERE facts_state = 'done' AND summary_state = 'pending' ORDER BY mtime_ms DESC LIMIT ?").all(limit) as Row[]).map((r) =>
+  /** Files waiting for a description; `pictures` and `others` say which of them may be described now. */
+  needingSummary(limit: number, which: { pictures: boolean; others: boolean } = { pictures: true, others: true }): IndexedFile[] {
+    if (!which.pictures && !which.others) return [];
+    const kind = which.pictures && which.others ? '' : which.pictures ? "AND kind = 'image'" : "AND kind != 'image'";
+    return (this.db.prepare(`SELECT * FROM file_index WHERE facts_state = 'done' AND summary_state = 'pending' ${kind} ORDER BY mtime_ms DESC LIMIT ?`).all(limit) as Row[]).map((r) =>
       this.file(r),
     );
+  }
+
+  /** Pictures skipped before pictures could be described, to be described now. */
+  retrySkippedPictures(): number {
+    return this.db.prepare("UPDATE file_index SET summary_state = 'pending', summary_attempts = 0 WHERE kind = 'image' AND summary_state = 'skipped' AND facts_state = 'done'").run().changes;
   }
 
   /** Stored only if the file is still the one the facts were read from. F3: with its text, for whole-text search. */
@@ -477,6 +507,14 @@ export class FileCatalog {
     if (q.modifiedBefore !== undefined) {
       where.push('i.mtime_ms < ?');
       params.push(q.modifiedBefore);
+    }
+    if (q.createdAfter !== undefined) {
+      where.push(`${CREATED_SQL} >= ?`);
+      params.push(q.createdAfter);
+    }
+    if (q.createdBefore !== undefined) {
+      where.push(`${CREATED_SQL} < ?`);
+      params.push(q.createdBefore);
     }
     return { where, params };
   }

@@ -26,7 +26,7 @@ describe('astra addons', () => {
     expect(sudo[0]!.args).toEqual(['pacman', '-S', '--needed', '--noconfirm', 'mpv', 'yt-dlp', 'playerctl', 'ollama', 'cmake', 'gcc', 'make', 'git', 'curl']);
     expect(sudo[1]!.args).toEqual(['systemctl', 'enable', '--now', 'ollama.service']);
     expect(sudo).toHaveLength(2);
-    expect(steps.filter((s) => s.cmd === 'ollama').map((s) => s.args)).toEqual([['pull', 'qwen3:4b'], ['pull', 'embeddinggemma']]);
+    expect(steps.filter((s) => s.cmd === 'ollama').map((s) => s.args)).toEqual([['pull', 'qwen3:4b'], ['pull', 'embeddinggemma'], ['pull', 'qwen3-vl:4b']]);
     expect(steps.find((s) => s.cmd === 'git')!.args).toEqual(['-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', 'v1.9.5', 'https://github.com/ggml-org/whisper.cpp', '/home/j/.local/share/astra/whisper/whisper.cpp']);
     expect(steps.find((s) => s.cmd === 'curl')!.args.at(-1)).toBe('https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin');
     expect(plan(['music'], c, w).map((s) => s.cmd)).toEqual(['sudo']);

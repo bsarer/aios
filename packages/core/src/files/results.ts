@@ -42,7 +42,7 @@ export function resultsCard(ranked: RankedFiles, o: { documents: boolean; now: n
       id: `${id}-${n}`,
       name: line(f.name, 200) || 'file',
       folder: line(f.folder, 300),
-      fileKind: f.kind === 'folder' ? 'other' : f.kind,
+      fileKind: f.kind === 'folder' || f.kind === 'video' || f.kind === 'audio' ? 'other' : f.kind,
       why,
       ...(snippet ? { snippet: line(snippet, SNIPPET_CHARS) } : {}),
       ...(open ? { open } : {}),

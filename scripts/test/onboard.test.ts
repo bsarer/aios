@@ -36,6 +36,15 @@ describe('R2 answers: only what needs the person is asked', () => {
     expect(GMAIL).toEqual({ provider: 'gmail', imap: { host: 'imap.gmail.com', port: 993 }, smtp: { host: 'smtp.gmail.com', port: 465 } });
   });
 
+  it('turns on photo descriptions with the local model when Ollama has a picture model, and keeps one already set', () => {
+    const local = buildConfig(answers({ local: 'qwen3:4b' }), null, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config;
+    expect(local.models.local).toMatchObject({ model: 'qwen3:4b', visionModel: 'qwen3-vl:4b' });
+    expect(buildConfig(answers({ local: 'qwen3:4b' }), null, presets, all, GMAIL).config.models.local?.visionModel).toBeUndefined();
+    expect(buildConfig(answers(), null, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config.models.local).toBeUndefined();
+    const before = { ...local, models: { ...local.models, local: { ...local.models.local!, visionModel: 'llava:7b' } } };
+    expect(buildConfig(answers({ local: 'qwen3:4b', ai: { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', key: '' } }), before, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config.models.local?.visionModel).toBe('llava:7b');
+  });
+
   it('drops the spaces Google shows in an app password, and only for Gmail', () => {
     expect(cleanPassword(APP_PASSWORD, GMAIL)).toBe('abcdefghijklmnop');
     expect(cleanPassword('pass word', null)).toBe('pass word');

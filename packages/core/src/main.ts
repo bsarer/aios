@@ -362,6 +362,8 @@ async function main(): Promise<void> {
         embedder,
         model: config.files.summaries ? model : undefined,
         summaryRole: roleFor(config, 'fileSummaries', 'triage'),
+        // Pictures: only the local vision model, so photos stay on this computer.
+        pictures: config.files.pictures && config.models.local?.visionModel ? { describer: model, model: config.models.local.visionModel } : undefined,
         store,
         audit,
         timeZone: config.user.timezone,
@@ -398,7 +400,7 @@ async function main(): Promise<void> {
           return `A card for the ${card.fileKind === 'word' ? 'Word' : 'Excel'} file is in the chat; the user opens it with its Open button. Say so in one line.`;
         }
       : undefined;
-    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
+    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, index: catalog, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
   }
   for (const t of systemTools({ controls, actions: systemActions, extra: apps })) tools.register(t);
   const buildLog = new BuildLog(store);

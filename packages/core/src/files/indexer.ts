@@ -8,7 +8,7 @@
  * index, and the local embedding model (when set) gives each file one meaning vector.
  */
 import { type FSWatcher, watch } from 'node:fs';
-import { lstat, opendir } from 'node:fs/promises';
+import { lstat, opendir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { ModelRole } from '@aios/shared';
 import type { AuditLog } from '../audit.js';
@@ -17,7 +17,7 @@ import { type Store, startOfDay } from '../store.js';
 import type { CatalogStats, FileCatalog, IndexedFile, SeenFile } from './catalog.js';
 import type { FactReader, FileReading } from './facts.js';
 import type { FileRoots, FileKind } from './roots.js';
-import { type SummaryModel, summarizeFile } from './summarizer.js';
+import { describePicture, type SummaryModel, summarizeFile } from './summarizer.js';
 import { type Embedder, vectorText } from './meaning.js';
 
 const SCAN_DEPTH = 10;
@@ -27,6 +27,11 @@ const BATCH = 20;
 const MAX_SUMMARY_ATTEMPTS = 3;
 /** After the model refuses (paused, cost cap, no key), wait this long before asking again. */
 const MODEL_BACKOFF_MS = 30 * 60_000;
+/** Larger pictures are not sent to the vision model. */
+const MAX_PICTURE_BYTES = 20 * 1024 * 1024;
+/** Model errors that are not the file's fault: wait and try again, without counting. */
+const NOT_THE_FILE = ['paused', 'cost_cap', 'key_missing', 'auth', 'credits', 'forbidden', 'rate_limited', 'timeout', 'unavailable', 'network', 'aborted', 'not_configured'];
+const SHORT_WAIT = ['rate_limited', 'timeout', 'unavailable', 'network'];
 
 const EXT_KIND: Record<string, FileKind> = {
   '.pdf': 'pdf',
@@ -35,6 +40,18 @@ const EXT_KIND: Record<string, FileKind> = {
   '.jpeg': 'image',
   '.gif': 'image',
   '.webp': 'image',
+  '.mp4': 'video',
+  '.m4v': 'video',
+  '.mov': 'video',
+  '.mkv': 'video',
+  '.webm': 'video',
+  '.avi': 'video',
+  '.mp3': 'audio',
+  '.m4a': 'audio',
+  '.flac': 'audio',
+  '.wav': 'audio',
+  '.ogg': 'audio',
+  '.opus': 'audio',
   '.docx': 'word',
   '.xlsx': 'sheet',
   '.txt': 'text',
@@ -63,6 +80,11 @@ export interface FileIndexerOptions {
   timeZone: string;
   summariesPerDay: number;
   maxFiles: number;
+  /**
+   * Pictures described by the local vision model ([models.local] visionModel), named by `model`;
+   * without it, pictures get facts and dates only. They share summariesPerDay with the files.
+   */
+  pictures?: { describer: SummaryModel; model: string } | undefined;
   /** F3: the local embedding model; without it, files get no meaning vectors. */
   embedder?: Embedder | undefined;
   /** Watch the folders for changes (off in tests). */
@@ -77,6 +99,8 @@ export interface IndexStatus extends CatalogStats {
   truncated: boolean;
   /** F3: whether search by meaning is on. */
   meaning: boolean;
+  /** Whether pictures are described (by the local vision model). */
+  pictures: boolean;
 }
 
 export class FileIndexer {
@@ -89,6 +113,7 @@ export class FileIndexer {
   private working: Promise<void> | null = null;
   private modelBlockedUntil = 0;
   private embedBlockedUntil = 0;
+  private pictureBlockedUntil = 0;
   private truncated = false;
   private lastScan = 0;
   private stopped = false;
@@ -98,6 +123,12 @@ export class FileIndexer {
   }
 
   async start(): Promise<void> {
+    // Pictures skipped before a vision model was set (or with another one) get a try with this one.
+    if (this.o.pictures && this.o.store.getSetting('file_pictures_model') !== this.o.pictures.model) {
+      const n = this.o.catalog.retrySkippedPictures();
+      this.o.store.setSetting('file_pictures_model', this.o.pictures.model);
+      if (n) this.o.audit.append({ kind: 'files', event: 'pictures_queued', files: n });
+    }
     if (this.o.embedder) {
       const stale = this.o.catalog.useEmbeddingModel(this.o.embedder.model);
       if (stale) this.o.audit.append({ kind: 'files', event: 'vectors_reset', files: stale });
@@ -226,8 +257,16 @@ export class FileIndexer {
     return { key, n: Number(this.o.store.getSetting(key) ?? 0) };
   }
 
+  private underAllowance(): boolean {
+    return this.summariesToday().n < this.o.summariesPerDay;
+  }
+
   private mayDescribe(): boolean {
-    return !!this.o.model && this.clock() >= this.modelBlockedUntil && this.summariesToday().n < this.o.summariesPerDay;
+    return !!this.o.model && this.clock() >= this.modelBlockedUntil && this.underAllowance();
+  }
+
+  private mayDescribePictures(): boolean {
+    return !!this.o.pictures && this.clock() >= this.pictureBlockedUntil && this.underAllowance();
   }
 
   /** Reads facts and writes summaries until nothing is left that may be done now. */
@@ -246,7 +285,7 @@ export class FileIndexer {
 
   private async workLoop(): Promise<void> {
     while (!this.stopped) {
-      const batch = [...this.o.catalog.needingFacts(BATCH), ...(this.mayDescribe() ? this.o.catalog.needingSummary(BATCH) : [])];
+      const batch = [...this.o.catalog.needingFacts(BATCH), ...this.o.catalog.needingSummary(BATCH, { pictures: this.mayDescribePictures(), others: this.mayDescribe() })];
       if (!batch.length) {
         // F3: meaning vectors once facts and today's descriptions are done.
         if (this.mayEmbed() && (await this.embedBatch())) continue;
@@ -304,22 +343,47 @@ export class FileIndexer {
     this.o.catalog.setFacts(f, reading.kind, reading.facts, 'done', reading.text);
     const current = this.o.catalog.get(f.path);
     if (!current || current.summary) return;
+    if (reading.kind === 'image' && this.o.pictures) {
+      await this.onePicture(f, reading);
+      return;
+    }
     if (!reading.excerpt) {
       this.o.catalog.setSummary(f, null, 'skipped');
       return;
     }
     if (!this.mayDescribe()) return;
+    const excerpt = reading.excerpt;
+    await this.describe(f, 'model', () => summarizeFile(this.o.model!, { display: this.o.roots.display(f.path), kind: reading.kind, facts: reading.facts, excerpt }, this.o.summaryRole));
+  }
+
+  /** A picture to the local vision model: PNG and JPEG only, up to MAX_PICTURE_BYTES, read again as it is now. */
+  private async onePicture(f: IndexedFile, reading: FileReading): Promise<void> {
+    const bytes = f.bytes <= MAX_PICTURE_BYTES ? await readFile(f.path).catch(() => null) : null;
+    const mediaType = bytes && bytes.length === f.bytes ? (bytes.readUInt32BE(0) === 0x89504e47 ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : null) : null;
+    if (!bytes || !mediaType) {
+      this.o.catalog.setSummary(f, null, 'skipped');
+      return;
+    }
+    if (!this.mayDescribePictures()) return;
+    const p = this.o.pictures!;
+    await this.describe(f, 'pictures', () => describePicture(p.describer, { display: this.o.roots.display(f.path), kind: 'image', facts: reading.facts }, { mediaType, base64: bytes.toString('base64') }));
+  }
+
+  /** One description within today's allowance; a model that can't answer now blocks only its own kind. */
+  private async describe(f: IndexedFile, which: 'model' | 'pictures', call: () => Promise<{ summary: string; keywords: string[] }>): Promise<void> {
     const day = this.summariesToday();
     this.o.store.setSetting(day.key, String(day.n + 1));
     try {
-      const s = await summarizeFile(this.o.model!, { display: this.o.roots.display(f.path), kind: reading.kind, facts: reading.facts, excerpt: reading.excerpt }, this.o.summaryRole);
+      const s = await call();
       this.o.catalog.setSummary(f, s, 'done');
-      this.o.audit.append({ kind: 'files', event: 'summarized', path: f.path, keywords: s.keywords.length });
+      this.o.audit.append({ kind: 'files', event: 'summarized', path: f.path, keywords: s.keywords.length, ...(which === 'pictures' ? { picture: true } : {}) });
     } catch (err) {
-      if (err instanceof ModelError && ['paused', 'cost_cap', 'key_missing', 'auth', 'credits', 'forbidden', 'rate_limited', 'timeout', 'unavailable', 'network', 'aborted'].includes(err.kind)) {
+      if (err instanceof ModelError && NOT_THE_FILE.includes(err.kind)) {
         // Not the file's fault: try it again later, without counting it.
         this.o.store.setSetting(day.key, String(day.n));
-        this.modelBlockedUntil = this.clock() + (['rate_limited', 'timeout', 'unavailable', 'network'].includes(err.kind) ? 60_000 : MODEL_BACKOFF_MS);
+        const until = this.clock() + (SHORT_WAIT.includes(err.kind) ? 60_000 : MODEL_BACKOFF_MS);
+        if (which === 'pictures') this.pictureBlockedUntil = until;
+        else this.modelBlockedUntil = until;
         return;
       }
       const giveUp = this.o.catalog.attempts(f.path) + 1 >= MAX_SUMMARY_ATTEMPTS;
@@ -333,11 +397,12 @@ export class FileIndexer {
     this.o.catalog.resetForReindex();
     this.modelBlockedUntil = 0;
     this.embedBlockedUntil = 0;
+    this.pictureBlockedUntil = 0;
     await this.scan();
   }
 
   status(): IndexStatus {
-    return { ...this.o.catalog.stats(), scanning: !!this.scanning || !!this.working, summariesToday: this.summariesToday().n, summariesPerDay: this.o.summariesPerDay, truncated: this.truncated, meaning: !!this.o.embedder };
+    return { ...this.o.catalog.stats(), scanning: !!this.scanning || !!this.working, summariesToday: this.summariesToday().n, summariesPerDay: this.o.summariesPerDay, truncated: this.truncated, meaning: !!this.o.embedder, pictures: !!this.o.pictures };
   }
 }
 

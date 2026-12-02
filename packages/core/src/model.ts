@@ -26,8 +26,18 @@ export interface ToolCall {
   arguments: string;
 }
 
+/**
+ * A picture for the local vision model ([models.local] visionModel). Only PNG and JPEG, as base64.
+ * Requests carrying one go only to the local model: config() refuses them for any other role.
+ */
+export interface ImageInput {
+  mediaType: 'image/png' | 'image/jpeg';
+  base64: string;
+}
+
 export type ChatMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string; images?: ImageInput[] }
   | { role: 'assistant'; content: string | null; toolCalls?: ToolCall[] }
   | { role: 'tool'; toolCallId: string; name: string; content: string };
 
@@ -235,7 +245,7 @@ export class ModelClient {
 
   /** Non-streaming call. */
   async complete(req: ModelRequest): Promise<ModelResult> {
-    const cfg = this.config(req.role);
+    const cfg = this.config(req.role, req.messages);
     this.checkGate(req.role);
     const started = this.now();
     try {
@@ -254,7 +264,7 @@ export class ModelClient {
 
   /** Streaming call. Retries only happen before the first delta is yielded. */
   async *stream(req: ModelRequest): AsyncGenerator<Delta, ModelResult> {
-    const cfg = this.config(req.role);
+    const cfg = this.config(req.role, req.messages);
     this.checkGate(req.role);
     const started = this.now();
     let attempts = 0;
@@ -397,10 +407,15 @@ export class ModelClient {
 
   // ── internals ──
 
-  private config(role: ModelRole): RoleConfig {
+  private config(role: ModelRole, messages: readonly ChatMessage[] = []): RoleConfig {
     const cfg = role === 'local' ? this.opts.models.local : this.opts.models[role];
     if (!cfg) throw new ModelError('not_configured', `no [models.${role}] in the config`);
-    return cfg;
+    if (!hasImages(messages)) return cfg;
+    // Pictures stay on this computer: only the local model's vision model ever gets one.
+    if (role !== 'local') throw new ModelError('bad_request', 'pictures are sent only to the local model');
+    const vision = this.opts.models.local?.visionModel;
+    if (!vision) throw new ModelError('not_configured', 'no visionModel in [models.local]');
+    return { ...cfg, model: vision };
   }
 
   /** Refusals are not recorded as calls: nothing reached the provider and nothing was spent. */
@@ -410,7 +425,7 @@ export class ModelClient {
   }
 
   private async withRetries<T>(req: ModelRequest, fn: (signal: AbortSignal) => Promise<T>): Promise<{ json: T; attempts: number }> {
-    const cfg = this.config(req.role);
+    const cfg = this.config(req.role, req.messages);
     for (let attempt = 1; ; attempt++) {
       try {
         return { json: await fn(this.attemptSignal(cfg, req.signal)), attempts: attempt };
@@ -428,7 +443,7 @@ export class ModelClient {
   }
 
   private async send(req: ModelRequest, stream: boolean, signal: AbortSignal): Promise<Response> {
-    const cfg = this.config(req.role);
+    const cfg = this.config(req.role, req.messages);
     // The local model (Ollama) takes no key; a cloud role always names one.
     let key: Secret | null = null;
     if (cfg.apiKeyRef) {
@@ -473,6 +488,10 @@ export class ModelClient {
 }
 
 // ── Request building ─────────────────────────────────────────────────────────
+
+function hasImages(messages: readonly ChatMessage[]): boolean {
+  return messages.some((m) => m.role === 'user' && !!m.images?.length);
+}
 
 export function buildBody(cfg: RoleConfig, req: ModelRequest, stream: boolean): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -519,6 +538,12 @@ function toWireMessage(m: ChatMessage): Record<string, unknown> {
       };
     case 'tool':
       return { role: 'tool', tool_call_id: m.toolCallId, name: m.name, content: m.content };
+    case 'user':
+      // Ollama's /v1 takes a picture as an image_url part holding a base64 data URL as a string
+      // (docs.ollama.com/api/openai-compatibility, checked 2026-12-02).
+      if (m.images?.length)
+        return { role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map((i) => ({ type: 'image_url', image_url: `data:${i.mediaType};base64,${i.base64}` }))] };
+      return { role: 'user', content: m.content };
     default:
       return { role: m.role, content: m.content };
   }

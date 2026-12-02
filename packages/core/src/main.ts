@@ -85,7 +85,7 @@ import { Keyring } from './secrets/keyring.js';
 import { createServer } from './server.js';
 import { Dictation } from './speech/dictation.js';
 import { Personality } from './personality.js';
-import { PhotoFrames } from './frames.js';
+import { FramePickFile, PhotoFrames } from './frames.js';
 import { Wallpaper, wallpaperSamples } from './wallpaper.js';
 import { FeedbackLog } from './feedback.js';
 import { Shell } from './shell.js';
@@ -655,7 +655,7 @@ async function main(): Promise<void> {
       })
     : undefined;
   if (routineFolder && routineActions) for (const t of routineTools({ folder: routineFolder, actions: routineActions, post: (item) => shell?.agent.post(item) })) tools.register(t);
-  const frames = config.frames.enabled ? new PhotoFrames({ config: config.frames }) : undefined;
+  const frames = config.frames.enabled ? new PhotoFrames({ config: config.frames, picks: new FramePickFile(join(configDir(), 'frames.json')) }) : undefined;
   // Moving mail to Trash and unsubscribing: a card, then the user's click (mail/actions.ts).
   const browser = createBrowserOpener(config.web.browser);
   const mailActions = new MailActions({

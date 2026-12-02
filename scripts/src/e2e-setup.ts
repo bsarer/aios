@@ -7,13 +7,14 @@
  *
  * Chromium: $CHROMIUM_PATH, else `chromium` on PATH.
  */
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Page, chromium } from 'playwright-core';
-import { Wallpaper, wallpaperSamples } from '@aios/core';
+import { FramePickFile, Wallpaper, wallpaperSamples } from '@aios/core';
+import { FRAME_ART } from '../../fixtures/frames.js';
 import type { AiosConfig, SecretRef } from '@aios/shared';
 import { readPresets } from './onboard/answers.js';
 import { type SetupDeps, startSetupServer } from './onboard/server.js';
@@ -42,7 +43,7 @@ const pretendSignal: LinkRunner = {
   listAccounts: async () => 'Number: +905550000001\n',
 };
 
-function fakeDeps(state: { config: AiosConfig | null; secrets: Map<SecretRef, string>; done: number; exits: number; installs: number; mailTests: { address: string; password: string; host: string }[]; addons: string[][]; wallpaper: Wallpaper }): SetupDeps {
+function fakeDeps(state: { config: AiosConfig | null; secrets: Map<SecretRef, string>; done: number; exits: number; installs: number; mailTests: { address: string; password: string; host: string }[]; addons: string[][]; wallpaper: Wallpaper; home: string; picks: FramePickFile }): SetupDeps {
   return {
     page: () => readFile(join(here, '..', 'onboard', 'page.html'), 'utf8'),
     presets: readPresets(providers as Record<string, unknown>),
@@ -91,6 +92,8 @@ function fakeDeps(state: { config: AiosConfig | null; secrets: Map<SecretRef, st
     exit: () => void state.exits++,
     // Photo frames: a pretend home folder that has ~/Pictures only.
     isFolder: (f) => f === '~/Pictures',
+    home: state.home,
+    framePicks: state.picks,
   };
 }
 
@@ -102,11 +105,20 @@ async function until(ok: () => Promise<boolean>, ms = 5000): Promise<void> {
 const heading = (p: Page) => p.textContent('h1');
 
 async function main(): Promise<void> {
-  const state = { config: null as AiosConfig | null, secrets: new Map<SecretRef, string>(), done: 0, exits: 0, installs: 0, mailTests: [] as { address: string; password: string; host: string }[], addons: [] as string[][], wallpaper: new Wallpaper(mkdtempSync(join(tmpdir(), 'aios-e2e-wallpaper-')), () => wallpaperSamples({ themeDirs: [] })) };
+  const state = { config: null as AiosConfig | null, secrets: new Map<SecretRef, string>(), done: 0, exits: 0, installs: 0, mailTests: [] as { address: string; password: string; host: string }[], addons: [] as string[][], wallpaper: new Wallpaper(mkdtempSync(join(tmpdir(), 'aios-e2e-wallpaper-')), () => wallpaperSamples({ themeDirs: [] })), home: mkdtempSync(join(tmpdir(), 'aios-e2e-home-')), picks: new FramePickFile(join(mkdtempSync(join(tmpdir(), 'aios-e2e-config-')), 'frames.json')) };
   const server = await startSetupServer(fakeDeps(state));
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? 'chromium' });
   const errors: string[] = [];
   try {
+    // Photos for the frames' picker: drawn scenes, and one screenshot that is left out.
+    mkdirSync(join(state.home, 'Pictures'), { recursive: true });
+    const draw = await browser.newPage({ viewport: { width: 480, height: 600 } });
+    for (const a of FRAME_ART) {
+      await draw.setContent(a.html);
+      writeFileSync(join(state.home, 'Pictures', a.name), await draw.screenshot({ type: 'png' }));
+    }
+    writeFileSync(join(state.home, 'Pictures', 'screenshot-2026-12-01_21-20-05.png'), await draw.screenshot({ type: 'png' }));
+    await draw.close();
     const page = await browser.newPage();
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
     page.on('pageerror', (e) => errors.push(e.message));
@@ -219,6 +231,22 @@ async function main(): Promise<void> {
     check((await page.inputValue('#frames-folder')) === '~/Pictures', 'photo frames offer ~/Pictures');
     await page.click('button.card[data-frames="3"]');
     if (shots) await page.screenshot({ path: join(shots, 'settings-photo-frames.png'), fullPage: true });
+    check(await page.isChecked('#frames-skip-shots'), 'screenshots are left out from the start');
+    await page.click('button.card[data-pick="chosen"]');
+    await page.waitForSelector('[data-testid="photo-grid"]');
+    const tiles = page.locator('.photo-pick');
+    check((await tiles.count()) === FRAME_ART.length, 'the picker shows the folder’s photos, without the screenshot');
+    check((await page.textContent('[data-testid="photo-grid"]')) === '' && !(await page.content()).includes('beach.png'), 'photos are shown by number only, never by name');
+    await until(async () => (await tiles.locator('img').evaluateAll((els) => els.every((e) => (e as unknown as { naturalWidth: number }).naturalWidth > 0))) === true);
+    await tiles.nth(0).click();
+    await tiles.nth(2).click();
+    check((await page.textContent('[data-testid="photos-picked"]')) === `2 of ${FRAME_ART.length} photos picked`, 'ticking photos counts them');
+    if (shots) await page.locator('[data-testid="photo-grid"]').scrollIntoViewIfNeeded();
+    if (shots) await page.screenshot({ path: join(shots, 'settings-photo-picker.png') });
+    await page.click('#photos-none');
+    check((await page.textContent('[data-testid="photos-picked"]')) === `0 of ${FRAME_ART.length} photos picked`, 'Clear unticks them all');
+    await tiles.nth(0).click();
+    await tiles.nth(2).click();
     await next(page);
     check((await page.textContent('main'))?.includes('You have 2 screens'), 'two screens ask which is Astra’s');
     check((await page.getAttribute('button.card[aria-pressed="true"]', 'aria-pressed')) === 'true' && (await page.textContent('button.card[aria-pressed="true"] b')) === 'eDP-1', 'the focused screen is picked');
@@ -241,6 +269,7 @@ async function main(): Promise<void> {
     check(state.wallpaper.current()?.dim === 'strong', 'Finish put the picture behind the chat, dimmed strongly');
     check(!c.ui.fade, 'fading older messages is saved off');
     check(c.frames.enabled && c.frames.folder === '~/Pictures' && c.frames.count === 3, 'photo frames are saved on, three from ~/Pictures');
+    check(c.frames.pick === 'chosen' && c.frames.skipScreenshots && state.picks.read()?.photos.length === 2, 'Finish saved the two photos picked, outside config.toml');
     check(state.installs === 1, 'the desktop parts were installed once');
     check((await page.inputValue('#key').catch(() => '')) === '', 'the page forgets the key');
     await next(page);
@@ -271,6 +300,8 @@ async function main(): Promise<void> {
     check((await again.getAttribute('[data-testid="wp-preview"]', 'data-dim')) === 'strong', 'the wallpaper comes back, with its dim');
     check(!(await again.isChecked('#chat-fade')), 'fading comes back off');
     check((await again.isChecked('#frames-on')) && (await again.getAttribute('button.card[data-frames="3"]', 'aria-pressed')) === 'true', 'photo frames come back on, three of them');
+    await again.waitForSelector('[data-testid="photo-grid"]');
+    check((await again.getAttribute('button.card[data-pick="chosen"]', 'aria-pressed')) === 'true' && (await again.locator('.photo-pick[aria-pressed="true"]').count()) === 2, 'the picked photos come back ticked');
     await again.click('nav button:has-text("Finish")');
     check((await again.textContent('#next')) === 'Save', 'the last button is Save');
     await next(again);

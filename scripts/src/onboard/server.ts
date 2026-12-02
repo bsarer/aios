@@ -4,15 +4,15 @@
  * another program or web page can't drive it. Secrets go from the page to the keyring when
  * setup finishes and are never logged, stored elsewhere or sent back to the page.
  */
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http';
 import { statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { AiosConfig, SecretRef, Wallpaper as WallpaperState } from '@aios/shared';
-import { type Wallpaper, WALLPAPER_MAX_BYTES, checkWallpaperBytes } from '@aios/core';
+import { type FramePickFile, type Wallpaper, WALLPAPER_MAX_BYTES, checkWallpaperBytes, framesFolder, listFramePhotos, readFramePhoto, realFolder } from '@aios/core';
 import { z } from 'zod';
 import {
   type FoundApps,
@@ -59,6 +59,10 @@ export interface SetupDeps {
   wallpaper?: Pick<Wallpaper, 'current' | 'file' | 'set' | 'setDim' | 'remove' | 'samples' | 'useSample' | 'currentSample'>;
   /** Whether a folder the person typed for the photo frames is there. Default: looks on disk, `~` being the home folder. */
   isFolder?: (folder: string) => boolean;
+  /** The photos picked for the frames (`frames.json`). Without it, the window can't choose photos. */
+  framePicks?: Pick<FramePickFile, 'read' | 'write'>;
+  /** Where `~` starts for the photos folder. Default: the home folder. */
+  home?: string;
   /** Opens the chat and closes the setup window. */
   done: () => void;
   /** Closes the setup window without saving anything or opening the chat (the Exit button). */
@@ -71,6 +75,7 @@ const TestAi = z.strictObject({ provider: z.string().min(1).max(40), baseUrl: z.
 const TestMail = z.strictObject({ address: z.email(), password: z.string().max(500), imap: ServerInput.optional(), smtp: ServerInput.optional() });
 const Address = z.strictObject({ address: z.email() });
 const Addons = z.strictObject({ ids: z.array(z.enum(ADDON_IDS)).min(1).max(ADDON_IDS.length) });
+const FramesFolder = z.strictObject({ folder: SetupAnswers.shape.frames.unwrap().shape.folder, skipScreenshots: z.boolean() });
 
 export interface SetupServer {
   url: string;
@@ -83,6 +88,9 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
   let finished = false;
   // A picture the window sent, held here until Finish; Exit drops it with the window.
   let pickedWallpaper: Buffer | null = null;
+  // The photos folder as the window last listed it, for its thumbnails and for turning ticked
+  // numbers back into files at Finish. The page only ever names a photo by its number here.
+  let photoList: { folder: string; skipScreenshots: boolean; root: string; version: string; rels: string[] } | null = null;
 
   const servers = async (address: string, imap?: MailServers['imap'], smtp?: MailServers['smtp']): Promise<MailServers | null> =>
     serversFor(address, await deps.mx(address)) ?? (imap && smtp ? { provider: 'other', imap, smtp } : null);
@@ -127,6 +135,21 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
     // SG1: the window gets the QR picture and the outcome; never the link as text.
     'POST signal-link': async () => (deps.signal ? deps.signal.start() : { state: 'failed', message: 'Linking Signal isn’t available here.' }),
     'GET signal-link': async () => deps.signal?.status ?? { state: 'idle' },
+    // The photos the frames could show, as numbers with thumbnails; names stay here.
+    'POST frames-photos': async (body) => {
+      const { folder, skipScreenshots } = FramesFolder.parse(body);
+      if (!deps.framePicks) return { ok: false, message: 'Choosing photos isn’t available here.' };
+      const root = realFolder(framesFolder(folder, deps.home));
+      if (!root) return { ok: false, message: `I can’t find the folder ${folder}. Type the folder your photos are in, for example ~/Pictures.` };
+      const rels = listFramePhotos(root, { skipScreenshots }).map((p) => relative(root, p));
+      const version = createHash('sha256').update(`${root}\0${skipScreenshots}\0${rels.join('\0')}`).digest('hex').slice(0, 12);
+      photoList = { folder, skipScreenshots, root, version, rels };
+      const saved = deps.framePicks.read();
+      const same = saved?.folder === folder;
+      const keep = new Set(same ? saved.photos : []);
+      const picked = rels.flatMap((r, i) => (keep.has(r) ? [i] : []));
+      return { ok: true, version, count: rels.length, picked, lost: same && saved.photos.length > 0 && picked.length === 0 };
+    },
     'POST signal-cancel': async () => {
       deps.signal?.cancel();
       return { ok: true };
@@ -146,6 +169,7 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
       if (answers.wallpaper.change === 'new' && deps.wallpaper && !pickedWallpaper) throw new SetupError('wallpaper', 'Pick the picture again.');
       if (answers.frames?.enabled && !(deps.isFolder ?? isFolderOnDisk)(answers.frames.folder)) throw new SetupError('wallpaper', `I can’t find the folder ${answers.frames.folder}. Type the folder your photos are in, for example ~/Pictures.`);
       if (answers.wallpaper.change === 'sample' && deps.wallpaper && !deps.wallpaper.samples().some((x) => x.id === answers.wallpaper.sample)) throw new SetupError('wallpaper', 'Pick a sample again.');
+      const picks = framePicksFor(answers.frames);
       const existing = await deps.readConfig();
       const look = await deps.look();
       const s = serversFor(answers.mail.address, await deps.mx(answers.mail.address));
@@ -153,7 +177,13 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
       const built = buildConfig(answers, existing, deps.presets, look.apps, s, link?.state === 'linked' ? link.number : null);
       for (const [ref, value] of built.secrets) await deps.keyring.set(ref, value);
       await deps.writeConfig(built.config);
-      const did = ['Saved your settings, and your keys in the keyring.', ...saveWallpaper(answers.wallpaper), ...(await deps.installDesktop(built.config, answers.desktop))];
+      if (picks) deps.framePicks?.write(picks);
+      const did = [
+        'Saved your settings, and your keys in the keyring.',
+        ...(picks ? [`The photo frames will show the ${picks.photos.length === 1 ? 'photo' : `${picks.photos.length} photos`} you picked.`] : []),
+        ...saveWallpaper(answers.wallpaper),
+        ...(await deps.installDesktop(built.config, answers.desktop)),
+      ];
       finished = true;
       return { ok: true, did };
     },
@@ -168,6 +198,25 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
       return { ok: true };
     },
   };
+
+  /**
+   * Finish only, before anything is written: the photos ticked in this window as files in the
+   * folder, or null to keep what was picked before. Throws when "only the ones I pick" has none.
+   */
+  function framePicksFor(f: SetupAnswers['frames']): { folder: string; photos: string[] } | null {
+    if (!f?.enabled || f.pick !== 'chosen') return null;
+    if (!deps.framePicks) throw new SetupError('wallpaper', 'Choosing photos isn’t available here. Pick All photos.');
+    if (f.chosen) {
+      const list = photoList;
+      if (!list || list.version !== f.chosen.version || list.folder !== f.folder || list.skipScreenshots !== f.skipScreenshots) throw new SetupError('wallpaper', 'The photos folder changed. Press Choose photos and tick them again.');
+      const photos = [...new Set(f.chosen.photos)].flatMap((i) => (list.rels[i] === undefined ? [] : [list.rels[i]!]));
+      if (!photos.length) throw new SetupError('wallpaper', 'Tick at least one photo, or pick All photos.');
+      return { folder: f.folder, photos };
+    }
+    const saved = deps.framePicks.read();
+    if (!saved || saved.folder !== f.folder || !saved.photos.length) throw new SetupError('wallpaper', 'Press Choose photos and tick the ones you want, or pick All photos.');
+    return null;
+  }
 
   /** Finish only: the chat's wallpaper, as the window chose it. */
   function saveWallpaper(w: SetupAnswers['wallpaper']): string[] {
@@ -223,6 +272,16 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
       if (!bytes || !c?.ok) return void send(res, 404, { ok: false });
       res.writeHead(200, { 'content-type': c.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       return void res.end(bytes);
+    }
+    // A photo for the frames' picker, by its number in the window's last listing; checked like the frames' own.
+    const photoRoute = /^api\/frames-photo\/(\d{1,5})$/.exec(route);
+    if (req.method === 'GET' && photoRoute) {
+      const list = photoList;
+      const rel = list && url.searchParams.get('v') === list.version ? list.rels[Number(photoRoute[1])] : undefined;
+      const f = list && rel !== undefined ? readFramePhoto(list.root, join(list.root, rel)) : null;
+      if (!f) return void send(res, 404, { ok: false });
+      res.writeHead(200, { 'content-type': f.type, 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff' });
+      return void res.end(f.bytes);
     }
     // A picture picked in the window: raw bytes, checked here and kept in memory until Finish.
     if (req.method === 'POST' && route === 'api/wallpaper') {

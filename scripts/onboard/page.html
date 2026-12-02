@@ -67,6 +67,14 @@
   .wp .none { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--mute); }
   .cards.samples { grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); }
   .card img.thumb { display:block; width:100%; height:78px; object-fit:cover; border-radius:8px; margin-bottom:8px; }
+  .photo-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:10px; }
+  .photo-tools .count { color:var(--dim); margin-right:auto; }
+  .photo-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:8px; max-height:420px; overflow:auto; margin-top:10px; padding:2px; }
+  .photo-pick { position:relative; aspect-ratio:1; padding:0; border:2px solid var(--line); border-radius:10px; overflow:hidden; background:var(--panel); cursor:pointer; }
+  .photo-pick img { display:block; width:100%; height:100%; object-fit:cover; opacity:.45; transition:opacity .15s; }
+  .photo-pick[aria-pressed="true"] { border-color:var(--accent); }
+  .photo-pick[aria-pressed="true"] img { opacity:1; }
+  .photo-pick[aria-pressed="true"]::after { content:'✓'; position:absolute; top:5px; right:5px; width:22px; height:22px; border-radius:999px; background:var(--accent); color:var(--bg); font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; }
   img.qr { background:#fff; padding:8px; border-radius:8px; display:block; margin:12px 0; }
 </style>
 </head>
@@ -108,8 +116,25 @@
   let step = 0, seen = 0, S = null, editing = false;
   const A = { name: '', timezone: '', ai: { provider: 'openrouter', baseUrl: '', model: '', key: '' }, local: null,
     mail: { address: '', password: '', imap: { host: '', port: 993 }, smtp: { host: '', port: 465 } },
-    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2 } };
-  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false };
+    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2, pick: 'all', skipScreenshots: true } };
+  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false, photos: null, photosBusy: false, photosErr: null, photosTouched: false };
+
+  // Photo frames: the photos the window may tick, by number only (names stay in Astra). A listing
+  // counts only for the folder and screenshot choice it was made for.
+  const photosFor = () => T.photos && T.photos.folder === A.frames.folder.trim() && T.photos.skipScreenshots === A.frames.skipScreenshots ? T.photos : null;
+  async function loadPhotos() {
+    T.photosBusy = true; T.photosErr = null; render();
+    try {
+      const folder = A.frames.folder.trim(), skipScreenshots = A.frames.skipScreenshots;
+      const r = await call('frames-photos', { folder, skipScreenshots });
+      if (r.ok) T.photos = { folder, skipScreenshots, version: r.version, count: r.count, picked: new Set(r.picked), lost: r.lost };
+      else { T.photos = null; T.photosErr = r; }
+    } finally { T.photosBusy = false; render(); }
+  }
+  function pickedLine(P) {
+    const n = P.picked.size;
+    return `${n} of ${P.count} ${P.count === 1 ? 'photo' : 'photos'} picked`;
+  }
 
   function okToLeave() {
     const s = STEPS[step][0];
@@ -382,6 +407,41 @@
           el('div', { class: 'hint', text: 'Photos in this folder and the folders right inside it. PNG, JPEG, WebP or GIF; hidden files are skipped.' }),
           el('label', { text: 'How many frames' }),
           el('div', { class: 'cards' }, [[1, 'One'], [2, 'Two'], [3, 'Three']].map(([n, name]) => el('button', { type: 'button', class: 'card', 'data-frames': String(n), 'aria-pressed': String(A.frames.count === n), onclick: () => { A.frames.count = n; render(); } }, el('b', { text: name })))),
+          el('label', { text: 'Which photos' }),
+          el('div', { class: 'cards' }, [['all', 'All photos', 'New ones show up on their own'], ['chosen', 'Only the ones I pick', 'Tick them below']].map(([id, name, hint]) => el('button', { type: 'button', class: 'card', 'data-pick': id, 'aria-pressed': String(A.frames.pick === id), onclick: () => { A.frames.pick = id; render(); if (id === 'chosen' && !photosFor() && !T.photosBusy) loadPhotos(); } }, el('b', { text: name }), el('small', { text: hint })))),
+          el('div', { class: 'toggle' },
+            el('input', { type: 'checkbox', id: 'frames-skip-shots', checked: A.frames.skipScreenshots, onchange: (e) => { A.frames.skipScreenshots = e.target.checked; render(); } }),
+            el('div', {}, el('label', { for: 'frames-skip-shots', class: 'flat' }, 'Leave out screenshots'), el('span', { text: 'Files named like screenshots (Screenshot…, screenshot-…) never show in the frames.' }))),
+          A.frames.pick === 'chosen' ? (() => {
+            const P = photosFor();
+            // Opening the step with "only the ones I pick" shows the ticks saved before.
+            if (!P && !T.photosBusy && !T.photosErr) setTimeout(() => { if (!photosFor() && !T.photosBusy) loadPhotos(); }, 0);
+            if (!P) return [
+              el('div', { class: 'row fixed gap' }, el('button', { type: 'button', class: 'btn', id: 'frames-choose', disabled: T.photosBusy, onclick: loadPhotos }, T.photosBusy ? 'Looking…' : 'Choose photos…')),
+              T.photosErr ? result(T.photosErr) : null,
+            ];
+            const count = el('span', { class: 'count', 'data-testid': 'photos-picked', text: pickedLine(P) });
+            const tiles = Array.from({ length: P.count }, (_, i) => el('button', { type: 'button', class: 'photo-pick', 'data-photo': String(i), 'aria-label': `Photo ${i + 1}`, 'aria-pressed': String(P.picked.has(i)), onclick: (e) => {
+              if (P.picked.has(i)) P.picked.delete(i); else P.picked.add(i);
+              T.photosTouched = true;
+              e.currentTarget.setAttribute('aria-pressed', String(P.picked.has(i)));
+              count.textContent = pickedLine(P);
+            } }, el('img', { src: base + 'api/frames-photo/' + i + '?v=' + P.version, alt: '', loading: 'lazy', draggable: 'false' })));
+            const setAll = (on) => {
+              P.picked = new Set(on ? tiles.map((_, i) => i) : []);
+              T.photosTouched = true;
+              tiles.forEach((t, i) => t.setAttribute('aria-pressed', String(P.picked.has(i))));
+              count.textContent = pickedLine(P);
+            };
+            return [
+              P.count ? el('div', { class: 'photo-tools' }, count,
+                el('button', { type: 'button', class: 'btn', id: 'photos-all', onclick: () => setAll(true) }, 'Select all'),
+                el('button', { type: 'button', class: 'btn ghost', id: 'photos-none', onclick: () => setAll(false) }, 'Clear'),
+                el('button', { type: 'button', class: 'btn ghost', onclick: loadPhotos }, 'Look again')) : null,
+              P.lost ? el('div', { class: 'note', text: 'None of the photos you picked before are in this folder anymore, so the frames are empty. Tick some new ones.' }) : null,
+              P.count ? el('div', { class: 'photo-grid', 'data-testid': 'photo-grid' }, tiles) : el('div', { class: 'note', text: 'There are no photos in this folder yet.' }),
+            ];
+          })() : null,
         ] : null,
       ];
     },
@@ -418,7 +478,7 @@
           el('li', { text: `Folders: ${A.folders.join(', ')}.` }),
           A.signal.enabled && signalNumber() ? el('li', { text: `Signal: ${signalNumber()}.` }) : null,
           A.wallpaper.change === 'new' ? el('li', { text: 'Wallpaper: your new picture behind the chat.' }) : A.wallpaper.change === 'sample' ? el('li', { text: `Wallpaper: ${((S.wallpaper.samples || []).find((x) => x.id === A.wallpaper.sample) || { label: 'a sample' }).label}.` }) : A.wallpaper.change === 'remove' ? el('li', { text: 'Wallpaper: none.' }) : null,
-          A.frames.enabled ? el('li', { text: `Photo frames: ${A.frames.count} from ${A.frames.folder.trim() || '~/Pictures'}.` }) : null),
+          A.frames.enabled ? el('li', { text: `Photo frames: ${A.frames.count} from ${A.frames.folder.trim() || '~/Pictures'}, ${A.frames.pick === 'chosen' ? (photosFor() ? `the ${photosFor().picked.size} you picked` : 'the photos you picked') : 'all photos'}${A.frames.skipScreenshots ? ', no screenshots' : ''}.` }) : null),
         T.finished && !T.finished.ok ? result(T.finished) : null,
       ];
     },
@@ -439,7 +499,8 @@
     next.textContent = editing ? 'Save' : 'Start Astra';
     next.onclick = async () => {
       next.disabled = true; next.textContent = 'Setting up…';
-      const body = { ...A, ai: { provider: A.ai.provider, model: A.ai.model, key: A.ai.key, ...(A.ai.provider === 'other' ? { baseUrl: A.ai.baseUrl } : {}) },
+      const P = photosFor();
+      const body = { ...A, frames: { ...A.frames, ...(A.frames.pick === 'chosen' && P && (T.photosTouched || P.picked.size) ? { chosen: { version: P.version, photos: [...P.picked] } } : {}) }, ai: { provider: A.ai.provider, model: A.ai.model, key: A.ai.key, ...(A.ai.provider === 'other' ? { baseUrl: A.ai.baseUrl } : {}) },
         mail: { address: A.mail.address, password: A.mail.password, ...(T.mailProvider === null ? { imap: num(A.mail.imap), smtp: num(A.mail.smtp) } : {}) } };
       T.finished = await call('finish', body);
       if (T.finished.ok) { A.ai.key = ''; A.mail.password = ''; }
@@ -457,7 +518,7 @@
   }
   $('#exit').onclick = async () => {
     const saved = T.finished && T.finished.ok;
-    if (!saved && !exitAsked && JSON.stringify(A) !== initial) {
+    if (!saved && !exitAsked && (JSON.stringify(A) !== initial || T.photosTouched)) {
       exitAsked = true;
       $('#err').textContent = editing ? 'Your changes won’t be saved. Press Exit again to leave.' : 'Nothing will be saved. Press Exit again to leave.';
       return;
@@ -481,7 +542,7 @@
     A.folders = e ? [...e.folders] : offered.filter((f) => ['~/Documents', '~/Downloads', '~/Pictures', '~/Music', '~/Videos'].includes(f));
     if (e) for (const f of e.folders) if (!offered.includes(f)) S.folders.push({ path: f });
     if (!e) A.apps.voice = !!S.apps.speech;
-    if (e) { A.apps = { ...e.apps }; A.desktop.autostart = e.autostart; A.monitor = e.monitor; A.signal.enabled = !!(e.signal && e.signal.enabled); A.chat.fade = e.fade !== false; if (e.frames) A.frames = { ...e.frames }; }
+    if (e) { A.apps = { ...e.apps }; A.desktop.autostart = e.autostart; A.monitor = e.monitor; A.signal.enabled = !!(e.signal && e.signal.enabled); A.chat.fade = e.fade !== false; if (e.frames) A.frames = { ...A.frames, ...e.frames }; }
     if (!A.monitor && S.screens.length > 1) A.monitor = (S.screens.find((s) => s.focused) || S.screens[0]).name;
     if (S.wallpaper && S.wallpaper.current) A.wallpaper.dim = S.wallpaper.current.dim;
     if (e) { seen = STEPS.length - 1; T.mailProvider = undefined; }

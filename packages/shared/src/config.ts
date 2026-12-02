@@ -378,6 +378,7 @@ export type WidgetsConfig = z.infer<typeof WidgetsConfig>;
  * Photo frames: a few small photos from one folder the user picked (Settings), standing beside
  * the chat like frames on a desk, each changing to another photo every `minutes`. Off unless
  * turned on. Only pictures by their bytes, never hidden files or links (core/src/frames.ts).
+ * The user can pick which photos show, in Settings only.
  */
 export const FramesConfig = z.strictObject({
   enabled: z.boolean().default(false),
@@ -387,6 +388,13 @@ export const FramesConfig = z.strictObject({
   count: z.int().min(1).max(3).default(2),
   /** How long each photo stays before the frame shows another. */
   minutes: z.int().min(1).max(24 * 60).default(15),
+  /**
+   * `all`: every photo in the folder. `chosen`: only the ones ticked in Settings, kept in the
+   * config folder's `frames.json` (core/src/frames.ts `FramePickFile`), never in this file.
+   */
+  pick: z.enum(['all', 'chosen']).default('all'),
+  /** Files named like screenshots (`Screenshot…`, `screenshot-…`) are left out. */
+  skipScreenshots: z.boolean().default(true),
 });
 export type FramesConfig = z.infer<typeof FramesConfig>;
 

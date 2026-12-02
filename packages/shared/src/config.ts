@@ -60,6 +60,12 @@ export const LocalModelConfig = ModelRoleConfig.extend({
   timeoutMs: z.int().positive().default(120_000),
   // Ollama documents JSON mode for /v1; json_schema support is not documented, so zod checks the answer.
   structuredOutput: z.enum(['json_schema', 'json_object']).default('json_object'),
+  /**
+   * A model on the same Ollama that can see pictures (e.g. "qwen3-vl:4b"), used only to describe
+   * the pictures in [files] roots for search. Unset: pictures are not described. Pictures are
+   * only ever sent to this local model (model.ts refuses them for any other role).
+   */
+  visionModel: z.string().min(1).max(200).optional(),
 });
 export type LocalModelConfig = z.infer<typeof LocalModelConfig>;
 
@@ -255,6 +261,11 @@ export const FilesConfig = z.strictObject({
   meaning: z.boolean().default(true),
   /** F3: the least cosine similarity for a match by meaning (0 to 1; it depends on the embedding model). */
   meaningMinScore: z.number().min(0).max(1).default(0.3),
+  /**
+   * Describe pictures (PNG and JPEG) for search with [models.local] visionModel, on this computer
+   * only; they count against summariesPerDay. Off, or without a vision model: facts and dates only.
+   */
+  pictures: z.boolean().default(true),
 });
 export type FilesConfig = z.infer<typeof FilesConfig>;
 
@@ -594,6 +605,7 @@ export const AiosConfig = z.strictObject({
     fullTextChars: 100_000,
     meaning: true,
     meaningMinScore: 0.3,
+    pictures: true,
   }),
   /** L1: the background system assistant on the local model. */
   assistant: AssistantConfig.prefault({}),

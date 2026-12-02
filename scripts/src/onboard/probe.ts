@@ -106,7 +106,9 @@ export async function ollamaModels(p: Probes): Promise<string[]> {
     const res = await p.fetch('http://127.0.0.1:11434/api/tags');
     if (!res.ok) return [];
     const tags = OllamaTags.safeParse(await res.json());
-    return tags.success ? tags.data.models.map((m) => m.name).filter((n) => !/embed/i.test(n)) : [];
+    const names = tags.success ? tags.data.models.map((m) => m.name).filter((n) => !/embed/i.test(n)) : [];
+    // Picture models last, so the first (setup's default local model) is a text model when there is one.
+    return [...names.filter((n) => !VISION_NAME.test(n)), ...names.filter((n) => VISION_NAME.test(n))];
   } catch {
     return [];
   }
@@ -122,6 +124,13 @@ export async function ollamaEmbedModels(p: Probes): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/** Ollama models that can see pictures, by their names (qwen3-vl, llama3.2-vision, llava…): for describing photos. */
+export const VISION_NAME = /(^|[-/:_.])(vl|vision)([-:_.]|$)|llava|minicpm-v|moondream/i;
+
+export async function ollamaVisionModels(p: Probes): Promise<string[]> {
+  return (await ollamaModels(p)).filter((n) => VISION_NAME.test(n));
 }
 
 export async function homeFolders(p: Probes): Promise<{ path: string; exists: boolean }[]> {

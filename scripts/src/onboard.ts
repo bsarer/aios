@@ -17,7 +17,7 @@ import { installKiosk, kioskPaths } from './kiosk.js';
 import { readPresets } from './onboard/answers.js';
 import { checkAiKey, checkMail } from './onboard/checks.js';
 import { ADDON_IDS, type AddonId, installed, onPathIn, readCatalog } from './addons.js';
-import { accountFirstName, findApps, homeFolders, mailHosts, ollamaEmbedModels, ollamaModels, realProbes, screens } from './onboard/probe.js';
+import { accountFirstName, findApps, homeFolders, mailHosts, ollamaEmbedModels, ollamaModels, ollamaVisionModels, realProbes, screens } from './onboard/probe.js';
 import { openTerminal } from '@aios/core';
 import { type SetupDeps, startSetupServer } from './onboard/server.js';
 import { SignalLinker } from './onboard/signal.js';
@@ -111,7 +111,7 @@ async function runWindow(keyring: Keyring): Promise<void> {
       name: await accountFirstName(probes),
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       folders: await homeFolders(probes),
-      apps: { ...(await findApps(probes).then((a) => ((signalCli = a.signal), a))), embed: (await ollamaEmbedModels(probes))[0] ?? null },
+      apps: { ...(await findApps(probes).then((a) => ((signalCli = a.signal), a))), embed: (await ollamaEmbedModels(probes))[0] ?? null, vision: (await ollamaVisionModels(probes))[0] ?? null },
       addons: ADDON_IDS.map((id) => ({ id, label: catalog[id].label, blurb: catalog[id].blurb, installed: installed(id, catalog[id], onPathIn(), existsSync) })),
       ollama: await ollamaModels(probes),
       screens: await screens(probes),

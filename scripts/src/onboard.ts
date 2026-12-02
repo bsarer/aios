@@ -21,6 +21,7 @@ import { accountFirstName, findApps, homeFolders, mailHosts, ollamaEmbedModels, 
 import { openTerminal } from '@aios/core';
 import { type SetupDeps, startSetupServer } from './onboard/server.js';
 import { SignalLinker } from './onboard/signal.js';
+import { SETUP_WINDOW_CLASS, focusSetupWindow, takeSetupLock } from './onboard/single.js';
 import { freshProfile, removeProfile } from './onboard/window.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -68,12 +69,27 @@ function openWindow(url: string, profile: string): ChildProcess | null {
   const path = (process.env.PATH ?? '').split(':');
   const browser = candidates.find((b) => (b.startsWith('/') ? existsSync(b) : path.some((d) => existsSync(join(d, b)))));
   if (!browser || !(process.env.WAYLAND_DISPLAY || process.env.DISPLAY)) return null;
-  return spawn(browser, [`--user-data-dir=${profile}`, '--class=org.aios.setup', '--no-first-run', '--no-default-browser-check', `--app=${url}`], { stdio: 'ignore' });
+  return spawn(browser, [`--user-data-dir=${profile}`, `--class=${SETUP_WINDOW_CLASS}`, '--no-first-run', '--no-default-browser-check', `--app=${url}`], { stdio: 'ignore' });
 }
 
 export async function runSetupWindow(): Promise<void> {
   const keyring = new Keyring();
   if (!(await keyring.available())) throw new Error('secret-tool not found; install libsecret first (`sudo pacman -S libsecret`)');
+  // One window at a time: a second gear press or `astra settings` shows the open one (onboard/single.ts).
+  const lock = await takeSetupLock(dataDir());
+  if (!lock.held) {
+    const shown = await focusSetupWindow();
+    console.log(shown ? `${APP_NAME} settings is already open; brought it to the front.` : `${APP_NAME} settings is already open (process ${lock.by}).`);
+    return;
+  }
+  try {
+    await runWindow(keyring);
+  } finally {
+    await lock.release();
+  }
+}
+
+async function runWindow(keyring: Keyring): Promise<void> {
   const configPath = join(configDir(), 'config.toml');
   const presets = readPresets(providers as Record<string, unknown>);
   const probes = realProbes();

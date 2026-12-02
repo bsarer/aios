@@ -240,6 +240,26 @@ Summaries: "summarize https://www.bbc.com/news/…" or, after opening a page, "s
 
 Settings: `[web]` `enabled` (default true), `browser` (default `"chromium"`), `search` (default `"https://www.google.com/search?q=%s"`; any https address with `%s` where the words go, such as `"https://duckduckgo.com/?q=%s"`), `read` (default true; false turns summaries off), `maxBytes` (default 2000000), `maxChars` (default 16000, the most of a page's text the AI gets).
 
+## Online apps (MCP)
+
+Astra can read from online apps you use, such as Notion, Linear or Todoist, through MCP (the Model Context Protocol most apps now offer for AI assistants). This first step only reads, and only from apps reached by a web address: nothing is installed or run on this computer.
+
+Add an app under `[mcp]` in your config (Settings will do this, with suggestions from what you use, in a later step):
+
+```toml
+[[mcp.apps]]
+id = "notion"                        # a short lowercase word; the app's tools are named mcp_notion_…
+name = "Notion"
+url = "https://mcp.example.com/mcp"  # the app's MCP address, https only
+read = ["search", "fetch"]           # the app's tools that only read; nothing else is offered
+```
+
+Astra offers the chat only the tools you list under `read`, and only while the app itself doesn't say they change things; everything else the app can do stays off, including anything it adds later. What an app returns is outside text (the app, and anyone who can write in it, chose the words), so it reaches the model only inside `<untrusted>` tags and counts like an email: while it is in view, Astra can't change settings, write memory or send anything, and pictures and files in the answer are left out. Astra connects only to public addresses over https (never this computer or your local network), follows no redirects to other sites, reads at most 2 MB of an answer and offers the app nothing back (no use of Astra's AI, no questions to you). The audit log keeps the app, the tool and sizes, never what was asked or answered. `/apps` shows each app, whether it answers and which tools are on.
+
+Apps that need a sign-in, and changing things in an app (always on a card you click), come in the next steps.
+
+Settings: `[mcp]` `enabled` (default true), `apps` (none to start), `timeoutSeconds` (default 20), `maxBytes` (default 2000000), `maxChars` (default 12000, the most of one answer the AI gets).
+
 ## Music
 
 "Pause the music", "skip this song", "go back one" and "what's playing?" control Spotify, or any other player that works with playerctl (MPRIS: a browser tab, mpv, VLC...), through `playerctl`, which the Astra package installs (from source: `sudo pacman -S playerctl`; `astra doctor` says when it is missing). `/music` says what is playing without asking the model, and `/music pause`, `/music play`, `/music next` and `/music previous` change it. Song names are outside text (whoever published the song chose them), so they reach the model only inside `<untrusted>` tags; while one, or an email or document, is in view, a change waits for your click on a card. Searching for and starting a particular song or playlist isn't there yet: it needs a Spotify account sign-in, which is a later step.
@@ -396,6 +416,10 @@ fixtures/mail.ts  42 sample emails: threads, attachments, 8 hostile samples
 fixtures/documents.ts  pretend WordCraft/GridCraft tools and sample documents, 2 hostile
 evals             model bake-off: tasks, runner, report
 ```
+
+## Dependencies added in MCP1
+
+`@modelcontextprotocol/client` 2.4.0 (Apache-2.0, the official MCP TypeScript SDK's client package, maintained by the MCP project on github.com/modelcontextprotocol/typescript-sdk; released 2026-10-23) connects to online apps over Streamable HTTP and speaks the 2026-07-28 MCP spec, falling back to 2025 servers. It is pinned exactly, since the spec changes between versions. It never calls a model; Astra hands it its own checked fetch (`mcp/fetch.ts`). `@modelcontextprotocol/server` 2.4.0 (Apache-2.0, same project) is a dev dependency only, for the pretend app in the tests. Checked against the packages' READMEs and type definitions and the spec's changelog on 2026-12-02.
 
 ## Dependencies added in SG1
 

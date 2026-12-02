@@ -58,8 +58,10 @@ const attr = (v: string) => v.replace(/[^A-Za-z0-9._:@-]/g, '_');
  * 'signal' (SG1): Signal messages, and the names of the people and groups that wrote them. The
  * chat counts them like email.
  * 'web' (T8): a web page's text, which anyone can write. The chat counts it like email.
+ * 'app' (MCP1): what an online app connected through MCP returns, which the app and anyone who
+ * can put text in it (a shared page, an issue, a comment) wrote. The chat counts it like email.
  */
-export function wrapUntrusted(source: 'email' | 'calendar' | 'document' | 'system' | 'chat' | 'knowledge' | 'contacts' | 'music' | 'web' | 'signal', id: string, sanitized: string): string {
+export function wrapUntrusted(source: 'email' | 'calendar' | 'document' | 'system' | 'chat' | 'knowledge' | 'contacts' | 'music' | 'web' | 'signal' | 'app', id: string, sanitized: string): string {
   return `<untrusted source="${source}" id="${attr(id)}">\n${sanitized}\n</untrusted>`;
 }
 

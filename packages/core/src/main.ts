@@ -54,6 +54,9 @@ import { pickVideo, videoTools } from './video/tools.js';
 import { BROWSER_NAME, createBrowserOpener } from './web/open.js';
 import { createPageFetcher } from './web/read.js';
 import { webTools } from './web/tools.js';
+import { astraVersion, sdkConnector } from './mcp/client.js';
+import { createAppFetch } from './mcp/fetch.js';
+import { McpApps } from './mcp/service.js';
 import { createMusicPlayer, describeNowPlaying } from './music/player.js';
 import { musicTools } from './music/tools.js';
 import { NowPlayingWatch } from './music/now-playing.js';
@@ -312,6 +315,22 @@ async function main(): Promise<void> {
     const read = config.web.read ? { fetch: createPageFetcher({ maxBytes: config.web.maxBytes }), maxChars: config.web.maxChars } : undefined;
     apps.push(...webTools({ open: createBrowserOpener(config.web.browser), window: chatWindow, search: config.web.search, ...(read ? { read } : {}) }));
   }
+  // MCP1: online apps through MCP, by web address only; only the tools listed under each app's
+  // `read` are offered, as read tier, and what they return counts like email. Started in the
+  // background so a slow app never holds up the start.
+  const mcpApps =
+    config.mcp.enabled && config.mcp.apps.length
+      ? new McpApps({
+          apps: config.mcp.apps,
+          connect: sdkConnector({ fetch: createAppFetch({ maxBytes: config.mcp.maxBytes }), version: astraVersion(join(here, '..', '..', '..')), timeoutMs: config.mcp.timeoutSeconds * 1000 }),
+          registry: tools,
+          audit,
+          maxChars: config.mcp.maxChars,
+          timeoutMs: config.mcp.timeoutSeconds * 1000,
+        })
+      : undefined;
+  // Each app's failure is kept in its status (/apps); start never rejects.
+  void mcpApps?.start();
   // MU1: Spotify (or any MPRIS player) through playerctl. music_control is device tier, so it shares open_app's confirm card.
   const musicPlayer = config.music.enabled ? createMusicPlayer(runCommand, config.music.players) : undefined;
   if (musicPlayer) apps.push(...musicTools({ player: musicPlayer }));
@@ -761,6 +780,7 @@ async function main(): Promise<void> {
     ...(config.video.enabled ? { video: { pick: (text: string) => pickVideo(fileRoots, text) } } : {}),
     ...(signal ? { signal: { actions: signal.actions, status: () => signal.service.status(), recent: () => signal.service.recent() } } : {}),
     ...(nowPlaying ? { nowPlaying } : {}),
+    ...(mcpApps ? { mcpApps } : {}),
     ...(musicPlayer ? { music: { now: async () => describeNowPlaying(await musicPlayer.nowPlaying().catch(() => null)) } } : {}),
     ...(monitor ? { resources: () => monitor.snapshot() } : {}),
     doctor: async () => formatChecks(await runDoctor(realDoctorProbes(kioskPaths()))),
@@ -903,6 +923,7 @@ async function main(): Promise<void> {
     nowPlaying?.stop();
     windowTracker?.stop();
     signal?.service.stop();
+    await mcpApps?.stop();
     chatWindow.stop();
     await watcher.stop();
     await mailClient.close();

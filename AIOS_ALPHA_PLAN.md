@@ -33,7 +33,7 @@ An app on Omarchy that takes over the whole screen (kiosk mode) and is, from the
 18. Signal (milestone SG1, added 2026-11-15 at the user's request): Astra links to the user's phone as a Signal device (a QR code in setup), keeps the messages that arrive, says when one comes, and writes replies that go out only on a Send click.
 
 ### Out of scope (parked for after alpha)
-Docs and document reader (beyond S2's email attachments), file management, access-control UI, system power and maintenance (keep-awake, sleep/restart/shut down, system updates, disabling input devices), spoken replies and wake words (V2 adds voice to text only), multi-user, MCP gateway. (Local models: the L1 system assistant only, for now.) The design keeps seams for all of these (see §10).
+Docs and document reader (beyond S2's email attachments), file management, access-control UI, system power and maintenance (keep-awake, sleep/restart/shut down, system updates, disabling input devices), spoken replies and wake words (V2 adds voice to text only), multi-user, MCP gateway (reading from online apps came in MCP1). (Local models: the L1 system assistant only, for now.) The design keeps seams for all of these (see §10).
 
 ### Principles
 - **Chat is the only UI.** Everything (notifications, approvals, memory edits, settings changes) appears as chat messages or interactive chat cards. No hidden settings screens.
@@ -584,6 +584,9 @@ Ten minutes before an event (`calendar` EventSource), a card with recent mail th
 
 **T9: Power and updates** (S for sleep, restart and shut down; M for system updates)
 Sleep, restart and shut down on a card, through Omarchy's own commands. System updates (`omarchy-update`) on a card with the list of packages, and a warning to save work first.
+
+**MCP1: Read from online apps through MCP** (M; approved 2026-12-02 at the user's request: web addresses only, the official SDK, "let's implement it" after reviewing the mockups in the project's `mcp-connections/`)
+Astra as an MCP client: an app in `[mcp] apps` (https address and the names of its read tools) is connected with the official client (2026-07-28 spec), through a fetch that reaches public addresses only. Only listed tools that the app doesn't mark as changing things are offered, read tier, as `mcp_<app>_<tool>`; their results are untrusted like email (<untrusted source="app">). `/apps` shows each app's state. *Next:* MCP2 changes in an app through a card and a click (an approval broker like Signal's), and new tools off until turned on; MCP3 the Settings step (interests, suggestions from a catalog, sign-in with OAuth and PKCE, Use / Ask me / Off). *Checked so far:* unit tests with a pretend app (`packages/core/test/mcp.test.ts`); not yet against a real app.
 
 **A8: Dogfood week**
 Use it daily (including system controls); record median latency, cost per day, notification precision (useful vs noisy), crashes, and what you reached for outside the chat.

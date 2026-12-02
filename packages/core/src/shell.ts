@@ -111,6 +111,8 @@ export interface ShellOptions {
   /** MU2: the quiet now-playing line above the message box (plain text on the screen only, never a chat item). */
   nowPlaying?: Pick<NowPlayingWatch, 'current' | 'check'>;
   /** SG1: Signal message cards' Send and Discard, and /signal's status line. Without it, signal messages are ignored and /signal says Signal is off. */
+  /** MCP1: /apps, written by code. Without it, /apps says no apps are connected. */
+  mcpApps?: { text: () => string };
   signal?: { actions: Pick<SignalActions, 'send' | 'discard' | 'edit'>; status: () => string; recent?: () => SignalRow[] };
   /** K1: /knowledge shows the knowledge base and /knowledge update updates it. Without it, /knowledge says it is off. */
   knowledge?: {
@@ -905,6 +907,9 @@ export class Shell {
         if (!r.ok || r.content.startsWith('Error:')) return say(r.content.replace(/^Error: /, ''));
         return pass(r.content.replace(/ Say it in one short line\.$/, ''));
       }
+      case 'apps':
+        // Written by code from config and connection state; no app text.
+        return say(this.o.mcpApps?.text() ?? 'No online apps are connected. Add one under [mcp] in your config.');
       case 'signal': {
         if (!this.o.signal) return say('Signal is off. Link your phone in the Signal step of astra settings.');
         // Written by code; no message text or names.

@@ -19,6 +19,7 @@ export type Command =
   | { name: 'play'; text: string }
   | { name: 'music'; text: string }
   | { name: 'signal' }
+  | { name: 'apps' }
   | { name: 'web'; text: string }
   | { name: 'todos' }
   | { name: 'routines'; text: string }
@@ -79,6 +80,9 @@ export function parseCommand(text: string): Command | null {
       return { name: 'music', text: rest.join(' ') };
     case 'signal':
       return { name: 'signal' };
+    case 'apps':
+    case 'connections':
+      return { name: 'apps' };
     case 'web':
       return { name: 'web', text: rest.join(' ') };
     case 'todos':
@@ -141,6 +145,7 @@ export const HELP_TEXT = [
   '/web <link or words>  open a link, or search the web for the words, in Chromium',
   '/music [pause | play | next | previous]  say what is playing in Spotify (or another player), or pause, play or skip it',
   '/signal  whether Signal is connected, and how many messages are unread',
+  '/apps    the online apps Astra reads from, and whether each one answers',
   '/checkup show disk, memory and processor now, and suggest files and windows to tidy up',
   '/doctor  check the install: service, kiosk, Omarchy commands, top bar button, keyring',
   '/update  look for a new version of Astra; Update installs it in a terminal',

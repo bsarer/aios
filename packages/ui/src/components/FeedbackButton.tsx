@@ -1,4 +1,4 @@
-import { type ClipboardEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * The floating Feedback button, bottom right. A click opens a small card for an idea, a problem or
@@ -65,6 +65,17 @@ export function parseIdeas(data: unknown): SavedIdea[] {
     const images = o.images.filter((n): n is string => typeof n === 'string' && /^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/.test(n));
     return [{ n: o.n, at: o.at, text: o.text, images }];
   });
+}
+
+/**
+ * The pictures on the clipboard: its files, or else its items of kind "file" (Chromium gives a
+ * screenshot copied as image/png either way, depending on the version and the copying app).
+ */
+export function clipboardPictures(data: Pick<DataTransfer, 'files' | 'items'> | null): File[] {
+  if (!data) return [];
+  const files = [...data.files].filter((f) => f.type.startsWith('image/'));
+  if (files.length) return files;
+  return [...data.items].flatMap((it) => (it.kind === 'file' && it.type.startsWith('image/') ? [it.getAsFile()].filter((f): f is File => !!f) : []));
 }
 
 async function postPicture(blob: Blob): Promise<string> {
@@ -147,15 +158,25 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
       setBusy(false);
     }
   };
-  const onPaste = (e: ClipboardEvent) => {
-    const files = [...e.clipboardData.files];
-    if (!files.some((f) => f.type.startsWith('image/'))) return;
-    e.preventDefault();
-    const r = pastedPictures(files, pictures.length);
-    setError(r.error);
-    const add = r.ok.flatMap((i) => (files[i] ? [{ blob: files[i], url: URL.createObjectURL(files[i]) }] : []));
-    if (add.length) setPictures((ps) => [...ps, ...add]);
-  };
+  // While the card is open, a picture pasted anywhere in the chat comes here: the text box may not
+  // have the focus (a click on the chat, or the screenshot tool taking it). Text pastes are left alone.
+  const picturesRef = useRef(0);
+  picturesRef.current = pictures.length;
+  useEffect(() => {
+    if (!open || view !== 'write' || saved) return;
+    const onPaste = (e: globalThis.ClipboardEvent) => {
+      const files = clipboardPictures(e.clipboardData);
+      if (!files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const r = pastedPictures(files, picturesRef.current);
+      setError(r.error);
+      const add = r.ok.flatMap((i) => (files[i] ? [{ blob: files[i], url: URL.createObjectURL(files[i]) }] : []));
+      if (add.length) setPictures((ps) => [...ps, ...add]);
+    };
+    document.addEventListener('paste', onPaste, true);
+    return () => document.removeEventListener('paste', onPaste, true);
+  }, [open, view, saved]);
   const removePicture = (i: number) =>
     setPictures((ps) => {
       const p = ps[i];
@@ -180,7 +201,6 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
           role="dialog"
           aria-label="Share feedback"
           tabIndex={-1}
-          onPaste={view === 'write' && !saved ? onPaste : undefined}
           className="glass w-[min(360px,calc(100vw-40px))] rounded-2xl p-4 shadow-2xl"
           style={{ border: '1px solid var(--border)', background: 'color-mix(in srgb, var(--bg) 90%, transparent)' }}
           onKeyDown={(e) => {

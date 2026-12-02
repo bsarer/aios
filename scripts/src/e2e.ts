@@ -1272,7 +1272,9 @@ async function main(): Promise<void> {
     // A picture pasted into the card (Ctrl+V) is saved with the idea and shown in "See what I've saved".
     await page.getByTestId('feedback').click();
     await page.getByTestId('feedback-text').fill('The top hint overlaps the chat');
-    await page.getByTestId('feedback-text').evaluate(async (el: { dispatchEvent: (e: unknown) => boolean }) => {
+    // Pasted with the focus elsewhere (the message box): it still comes to the open card.
+    await input.focus();
+    await input.evaluate(async (el: { dispatchEvent: (e: unknown) => boolean }) => {
       const g = globalThis as unknown as { document: { createElement: (t: string) => { width: number; height: number; getContext: (c: string) => { fillStyle: string; fillRect: (...n: number[]) => void }; toBlob: (cb: (b: Blob | null) => void, t: string) => void } }; DataTransfer: new () => { items: { add: (f: File) => void } }; ClipboardEvent: new (t: string, o: unknown) => unknown };
       const c = g.document.createElement('canvas');
       c.width = 160;
@@ -1285,7 +1287,7 @@ async function main(): Promise<void> {
       if (blob) dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
       el.dispatchEvent(new g.ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     });
-    check('a pasted picture shows under the text box', await waitFor(async () => (await page.getByTestId('feedback-picture').count()) === 1));
+    check('a picture pasted while the card is open shows under its text box, wherever the focus is', await waitFor(async () => (await page.getByTestId('feedback-picture').count()) === 1) && (await input.inputValue()) === '');
     await shot(page, 'feedback-pasted-picture');
     await page.getByTestId('feedback-save').click();
     check('the idea is saved with its picture', await waitFor(async () => (await note.count()) === 1 && /idea #2 with its picture/.test(await note.innerText())));

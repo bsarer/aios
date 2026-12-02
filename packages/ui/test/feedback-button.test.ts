@@ -1,6 +1,6 @@
 /** The floating Feedback button sends only `/feedback <kind>: <text>`, like typing it. */
 import { describe, expect, it } from 'vitest';
-import { FEEDBACK_MAX, FEEDBACK_PICTURE_BYTES, feedbackCommand, parseIdeas, pastedPictures } from '../src/components/FeedbackButton';
+import { FEEDBACK_MAX, FEEDBACK_PICTURE_BYTES, clipboardPictures, feedbackCommand, parseIdeas, pastedPictures } from '../src/components/FeedbackButton';
 
 describe('feedbackCommand', () => {
   it('prefixes the kind and keeps the text as typed', () => {
@@ -39,5 +39,19 @@ describe('pasted pictures', () => {
   it('reads the saved list and keeps only picture names code makes', () => {
     expect(parseIdeas(null)).toEqual([]);
     expect(parseIdeas({ ideas: [{ n: 1, at: 'a', text: 't', images: [`${id}.png`, '../x.png', 3] }, { n: 'x' }] })).toEqual([{ n: 1, at: 'a', text: 't', images: [`${id}.png`] }]);
+  });
+});
+
+describe('clipboardPictures', () => {
+  const file = (type: string) => ({ type }) as File;
+  const data = (files: File[], items: { kind: string; type: string; file: File | null }[]) =>
+    ({ files: files as unknown as FileList, items: items.map((i) => ({ kind: i.kind, type: i.type, getAsFile: () => i.file })) as unknown as DataTransferItemList });
+
+  it('takes image files, else image items of kind "file", and nothing from text', () => {
+    const png = file('image/png');
+    expect(clipboardPictures(null)).toEqual([]);
+    expect(clipboardPictures(data([png, file('text/plain')], []))).toEqual([png]);
+    expect(clipboardPictures(data([], [{ kind: 'file', type: 'image/png', file: png }, { kind: 'string', type: 'text/plain', file: null }]))).toEqual([png]);
+    expect(clipboardPictures(data([], [{ kind: 'string', type: 'text/html', file: null }]))).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuditLog } from '../src/audit.js';
 import { parseCommand } from '../src/commands.js';
-import { PhotoFrames } from '../src/frames.js';
+import { FramePickFile, PhotoFrames, listFramePhotos } from '../src/frames.js';
 import type { Delta, ModelRequest, ModelResult } from '../src/model.js';
 import { chatSystemPrompt } from '../src/prompts.js';
 import { createServer } from '../src/server.js';
@@ -32,7 +32,7 @@ function home() {
   return { root, h, pics: join(h, 'Pictures') };
 }
 
-const cfg = (over: Partial<FramesConfig> = {}): FramesConfig => ({ enabled: true, folder: '~/Pictures', count: 2, minutes: 15, ...over });
+const cfg = (over: Partial<FramesConfig> = {}): FramesConfig => ({ enabled: true, folder: '~/Pictures', count: 2, minutes: 15, pick: 'all', skipScreenshots: true, ...over });
 
 /** Every photo a frame shows over many turns, by its bytes. */
 function shown(f: PhotoFrames, slot = 0, turns = 40): Set<string> {
@@ -124,6 +124,51 @@ describe('PhotoFrames', () => {
     expect(f.current()).toBeNull();
     writeFileSync(join(pics, 'a.png'), png(1));
     expect(f.current()).toMatchObject({ count: 1 });
+  });
+
+  it('leaves out screenshots unless asked to show them', () => {
+    const { h, pics } = home();
+    writeFileSync(join(pics, 'a.png'), png(1));
+    writeFileSync(join(pics, 'screenshot-2026-12-01_21-20-05.png'), png(2));
+    writeFileSync(join(pics, 'Screenshot from 2026-11-30.png'), png(3));
+    writeFileSync(join(pics, 'Trips', 'Screen Shot 2026.png'), png(4));
+    writeFileSync(join(pics, 'Trips', 'sea.jpg'), JPEG);
+    expect([...shown(new PhotoFrames({ config: cfg({ count: 1 }), home: h }))].sort()).toEqual([JPEG, png(1)].map((b) => b.toString('latin1')).sort());
+    expect(shown(new PhotoFrames({ config: cfg({ count: 1, skipScreenshots: false }), home: h })).size).toBe(5);
+    expect(listFramePhotos(pics, { skipScreenshots: false })).toHaveLength(5);
+  });
+
+  it('shows only the photos picked in Settings, matched against the folder’s own listing', () => {
+    const { root, h, pics } = home();
+    writeFileSync(join(pics, 'a.png'), png(1));
+    writeFileSync(join(pics, 'b.png'), png(2));
+    writeFileSync(join(pics, 'Trips', 'c.png'), png(3));
+    writeFileSync(join(pics, '.hidden', 'd.png'), png(4));
+    writeFileSync(join(root, 'elsewhere', 'outside.png'), png(5));
+    const file = new FramePickFile(join(root, 'config', 'frames.json'));
+    file.write({ folder: '~/Pictures', photos: ['b.png', join('Trips', 'c.png'), '.hidden/d.png', '../elsewhere/outside.png', join(root, 'elsewhere', 'outside.png'), 'gone.png'] });
+    const f = new PhotoFrames({ config: cfg({ count: 1, pick: 'chosen' }), home: h, picks: file });
+    expect([...shown(f)].sort()).toEqual([png(2), png(3)].map((b) => b.toString('latin1')).sort());
+    // Picks made for another folder count for nothing, and with no picks there are no frames.
+    file.write({ folder: '~/Photos', photos: ['a.png'] });
+    expect(new PhotoFrames({ config: cfg({ pick: 'chosen' }), home: h, picks: file }).current()).toBeNull();
+    expect(new PhotoFrames({ config: cfg({ pick: 'chosen' }), home: h }).current()).toBeNull();
+    // `all` ignores the picks.
+    expect(new PhotoFrames({ config: cfg({ count: 1 }), home: h, picks: file }).current()).toMatchObject({ count: 1 });
+    expect(shown(new PhotoFrames({ config: cfg({ count: 1 }), home: h, picks: file })).size).toBe(3);
+  });
+
+  it('reads a damaged or strange picks file as no picks', () => {
+    const { root } = home();
+    const path = join(root, 'frames.json');
+    const file = new FramePickFile(path);
+    expect(file.read()).toBeNull();
+    writeFileSync(path, '{not json');
+    expect(file.read()).toBeNull();
+    writeFileSync(path, JSON.stringify({ folder: '~/Pictures', photos: ['a.png'], extra: 1 }));
+    expect(file.read()).toBeNull();
+    file.write({ folder: '~/Pictures', photos: ['a.png'] });
+    expect(file.read()).toEqual({ folder: '~/Pictures', photos: ['a.png'] });
   });
 
   it('staggers the frames so they don’t all change at once', () => {

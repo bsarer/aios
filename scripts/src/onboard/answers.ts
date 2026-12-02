@@ -147,6 +147,8 @@ export interface FoundApps {
   signal?: string | null;
   /** An Ollama embedding model, for finding files by meaning (F3). */
   embed?: string | null;
+  /** An Ollama model that can see pictures, for describing photos in the file index. */
+  vision?: string | null;
 }
 
 export interface BuiltSetup {
@@ -188,7 +190,10 @@ export function buildConfig(
     chat,
     triage: { ...chat },
     nightly: { ...chat },
-    ...(a.local ? { local: LocalModelConfig.parse({ ...(existing?.models.local ?? {}), model: a.local }) } : {}),
+    // Photos: a vision model is kept when set, else taken from Ollama when it has one.
+    ...(a.local
+      ? { local: LocalModelConfig.parse({ ...(found.vision ? { visionModel: found.vision } : {}), ...(existing?.models.local ?? {}), model: a.local }) }
+      : {}),
   };
 
   // Mail: the address is the sign-in name; known providers need no servers.

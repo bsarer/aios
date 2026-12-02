@@ -26,6 +26,7 @@ import {
   pdfDate,
   pdfInfo,
   pictureRequest,
+  Secret,
   Store,
   ToolRegistry,
   type ModelRequest,
@@ -161,7 +162,7 @@ describe('video and audio by their bytes', () => {
   });
 });
 
-describe('pictures and the local vision model', () => {
+describe('where pictures may go', () => {
   it('builds a request for the local model only, with no tools and the name inside a wrapper', () => {
     const req = pictureRequest({ display: `~/Pictures/${HOSTILE}.jpg`, kind: 'image', facts: { width: 4, height: 3, created: Date.UTC(2024, 6, 14) } }, { mediaType: 'image/jpeg', base64: 'AAAA' });
     expect(Object.keys(req).sort()).toEqual(['messages', 'role']);
@@ -175,7 +176,7 @@ describe('pictures and the local vision model', () => {
     expect(user.content).toContain('Taken: 2024-07-14');
   });
 
-  function client(local: Record<string, unknown> | null) {
+  function client(local: Record<string, unknown> | null, pictures?: 'local' | 'cloud') {
     const bodies: Record<string, unknown>[] = [];
     const fetch = (async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
@@ -184,11 +185,10 @@ describe('pictures and the local vision model', () => {
     const cloud = ModelRoleConfig.parse({ baseUrl: 'https://cloud.example/v1', model: 'cloud-model', apiKeyRef: 'keyring:model-chat' });
     const c = new ModelClient({
       models: { chat: cloud, triage: cloud, nightly: cloud, ...(local ? { local: LocalModelConfig.parse({ model: 'qwen3:4b', ...local }) } : {}) },
-      resolveKey: async () => {
-        throw new Error('no key in this test');
-      },
+      resolveKey: async () => new Secret('test-only-key'),
       fetch,
       sleep: async () => {},
+      ...(pictures ? { pictures } : {}),
     });
     return { c, bodies };
   }
@@ -211,9 +211,19 @@ describe('pictures and the local vision model', () => {
     expect(bodies[1]!.model).toBe('qwen3:4b');
   });
 
-  it('never sends a picture to a cloud model, or without a vision model', async () => {
+  it('sends a picture to a cloud role only from the client made for cloud photo descriptions, in the OpenAI chat format', async () => {
+    const req = pictureRequest({ display: '~/Pictures/a.png', kind: 'image', facts: {} }, { mediaType: 'image/png', base64: 'iVBO' }, 'triage');
+    expect(req.role).toBe('triage');
+    expect(Object.keys(req).sort()).toEqual(['messages', 'role']);
+    const { c, bodies } = client(null, 'cloud');
+    await c.complete(picture('triage'));
+    expect(bodies[0]!.model).toBe('cloud-model');
+    expect(((bodies[0]!.messages as { content: unknown[] }[]).at(-1)!.content)[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,iVBO' } });
+  });
+
+  it('never sends a picture to a cloud model from any other client, or to the local model without a vision model', async () => {
     for (const role of ['chat', 'triage', 'nightly'] as const) {
-      const { c, bodies } = client({ visionModel: 'qwen3-vl:4b' });
+      const { c, bodies } = client({ visionModel: 'qwen3-vl:4b' }, 'local');
       await expect(c.complete(picture(role))).rejects.toMatchObject({ kind: 'bad_request' });
       expect(bodies).toHaveLength(0);
     }
@@ -238,7 +248,7 @@ function fakeModel(o: { fail?: () => Error | null } = {}) {
   };
 }
 
-function rig(o: { pictures?: ReturnType<typeof fakeModel> | null; text?: ReturnType<typeof fakeModel>; perDay?: number } = {}) {
+function rig(o: { pictures?: ReturnType<typeof fakeModel> | null; text?: ReturnType<typeof fakeModel>; perDay?: number; picturesPerDay?: number; role?: 'local' | 'triage' } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'aios-meta-'));
   const pics = join(home, 'Pictures');
   const docs = join(home, 'Documents');
@@ -271,7 +281,10 @@ function rig(o: { pictures?: ReturnType<typeof fakeModel> | null; text?: ReturnT
     clock: () => now,
   };
   const make = (withPictures: boolean) =>
-    new FileIndexer({ ...opts, ...(withPictures && pictures ? { pictures: { describer: pictures as unknown as SummaryModel, model: 'qwen3-vl:4b' } } : {}) });
+    new FileIndexer({
+      ...opts,
+      ...(withPictures && pictures ? { pictures: { describer: pictures as unknown as SummaryModel, model: 'qwen3-vl:4b', role: o.role ?? ('local' as const), perDay: o.picturesPerDay ?? 100 } } : {}),
+    });
   const indexer = make(true);
   const actions = new FileActions({ store, roots, audit, show: () => {}, setTags: (p, t) => catalog.setTags(p, t) });
   const tools = new ToolRegistry(audit);
@@ -288,14 +301,18 @@ function rig(o: { pictures?: ReturnType<typeof fakeModel> | null; text?: ReturnT
 }
 
 describe('the file index with pictures', () => {
-  it('describes JPEG and PNG pictures on the local model only, never other pictures, and text files on the summary model', async () => {
+  it('describes JPEG and PNG pictures on the photo model it was given, never other pictures, and text files on the summary model', async () => {
+    for (const role of ['local', 'triage'] as const) {
+      const r = rig({ role });
+      await r.index();
+      expect(r.pictures!.requests).toHaveLength(2);
+      for (const req of r.pictures!.requests) {
+        expect(Object.keys(req).sort()).toEqual(['messages', 'role']);
+        expect(req.role).toBe(role);
+      }
+    }
     const r = rig();
     await r.index();
-    expect(r.pictures!.requests).toHaveLength(2);
-    for (const req of r.pictures!.requests) {
-      expect(Object.keys(req).sort()).toEqual(['messages', 'role']);
-      expect(req.role).toBe('local');
-    }
     expect(r.text.requests).toHaveLength(1);
     expect(r.text.requests[0]!.role).toBe('triage');
     const beach = r.catalog.get(join(r.pics, 'beach-day.jpg'))!;
@@ -334,7 +351,7 @@ describe('the file index with pictures', () => {
     expect(out.indexOf('<untrusted')).toBeLessThan(out.indexOf('About:'));
   });
 
-  it('leaves pictures alone without a vision model, and describes them once one is set', async () => {
+  it('leaves pictures alone with photo descriptions off, and describes them once turned on', async () => {
     const r = rig();
     const plain = r.make(false);
     await r.index(plain);
@@ -348,7 +365,7 @@ describe('the file index with pictures', () => {
     expect(r.pictures!.requests).toHaveLength(2);
   });
 
-  it('shares the daily allowance, and a vision model that is down holds up only the pictures', async () => {
+  it('keeps photos to their own daily limit, and a photo model that is down holds up only the pictures', async () => {
     let down = true;
     const pictures = fakeModel({ fail: () => (down ? new ModelError('unavailable', 'ollama is not running') : null) });
     const r = rig({ pictures });
@@ -356,16 +373,18 @@ describe('the file index with pictures', () => {
     await r.indexer.work();
     expect(pictures.requests).toHaveLength(1);
     expect(r.text.requests).toHaveLength(1);
-    expect(r.indexer.status()).toMatchObject({ summariesToday: 1, pictures: true });
+    expect(r.indexer.status()).toMatchObject({ summariesToday: 1, picturesToday: 0, pictures: true });
     down = false;
     r.tick(61_000);
     await r.indexer.work();
     r.indexer.stop();
-    expect(r.indexer.status().summariesToday).toBe(3);
+    expect(r.indexer.status()).toMatchObject({ summariesToday: 1, picturesToday: 2 });
 
-    const capped = rig({ perDay: 1 });
+    const capped = rig({ picturesPerDay: 1, perDay: 0 });
     await capped.index();
-    expect(capped.pictures!.requests.length + capped.text.requests.length).toBe(1);
+    expect(capped.pictures!.requests).toHaveLength(1);
+    expect(capped.text.requests).toHaveLength(0);
+    expect(capped.indexer.status()).toMatchObject({ picturesToday: 1, picturesPerDay: 1 });
   });
 });
 

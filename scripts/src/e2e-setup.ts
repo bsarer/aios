@@ -177,6 +177,13 @@ async function main(): Promise<void> {
     await next(page);
     check((await page.isChecked('[id="f-~/Documents"]')) && !(await page.isChecked('[id="f-~/Projects"]')), 'usual folders start ticked');
     await page.check('[id="f-~/Projects"]');
+    check((await page.getAttribute('[data-photos="cloud"]', 'aria-pressed')) === 'true' && (await page.textContent('#photos-cloud-note'))?.includes('sent to OpenRouter'), 'photos are described in the cloud by default, and the window says they are sent');
+    await page.click('[data-photos="local"]');
+    check(await page.isVisible('#photos-download'), 'on this computer offers the photo model’s download');
+    if (shots) await page.locator('#photos-per-day').scrollIntoViewIfNeeded().then(() => page.screenshot({ path: join(shots, 'setup-photos-local.png') }));
+    await page.click('[data-photos="cloud"]');
+    await page.fill('#photos-per-day', '150');
+    if (shots) await page.locator('#photos-per-day').scrollIntoViewIfNeeded().then(() => page.screenshot({ path: join(shots, 'setup-photos-cloud.png') }));
     await next(page);
     check((await heading(page))?.includes('Add what Astra can do'), 'the add-ons step');
     check((await page.isDisabled('#addon-video')) && (await page.isChecked('#addon-video')), 'installed add-ons show as installed');
@@ -261,6 +268,7 @@ async function main(): Promise<void> {
     check(c.mail.username === 'john@example.org' && c.mail.imap.host === 'imap.gmail.com' && c.mail.smtp.port === 465, 'mail uses the address and Gmail’s servers');
     check(c.models.triage.model === c.models.chat.model && c.models.local?.model === 'qwen3:8b', 'triage shares the chat model; the local model is on');
     check(c.files.roots.includes('~/Projects') && c.video.enabled && !c.docs.enabled, 'folders and apps are saved');
+    check(c.files.pictures === 'cloud' && c.files.pictureModel === 'meta/muse-ember' && c.files.picturesPerDay === 150, 'photo descriptions are saved: cloud, its model and the daily limit');
     check(c.screen.monitor === 'eDP-1', 'the screen is saved');
     check(c.signal.enabled && c.signal.account === '+905550000001' && c.signal.command === '/usr/bin/signal-cli', 'Signal is saved with the linked number');
     check(c.models.embeddings?.model === 'embeddinggemma', 'finding files by meaning uses the local embedding model');

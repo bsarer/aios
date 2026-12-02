@@ -11,7 +11,7 @@
  *                            pull, build and install the newest version; settings stay (asks for
  *                            your password to install); --check only says whether there is one;
  *                            --details shows the commands' output (otherwise it goes to a log file)
- *   astra addons [--video] [--music] [--local] [--voice] [--signal] [--details]
+ *   astra addons [--video] [--music] [--local] [--photos] [--voice] [--signal] [--details]
  *                            list the add-ons, or install them (videos, music controls, the
  *                            local AI and voice); asks for your password once
  *   astra doctor             check the install; one line per check, each with a fix
@@ -47,7 +47,7 @@ const SCRIPTS: Record<string, { file: string; flags: string[] }> = {
   settings: { file: 'onboard.ts', flags: [] },
   doctor: { file: 'doctor.ts', flags: [] },
   update: { file: 'update.ts', flags: ['--check', '--details'] },
-  addons: { file: 'addons.ts', flags: ['--video', '--music', '--local', '--voice', '--signal', '--details'] },
+  addons: { file: 'addons.ts', flags: ['--video', '--music', '--local', '--photos', '--voice', '--signal', '--details'] },
   backup: { file: 'backup.ts', flags: [] },
   'calendar-login': { file: 'calendar-login.ts', flags: [] },
   uninstall: { file: 'uninstall.ts', flags: ['--purge', '--yes'] },

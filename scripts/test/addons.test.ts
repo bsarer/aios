@@ -26,10 +26,14 @@ describe('astra addons', () => {
     expect(sudo[0]!.args).toEqual(['pacman', '-S', '--needed', '--noconfirm', 'mpv', 'yt-dlp', 'playerctl', 'ollama', 'cmake', 'gcc', 'make', 'git', 'curl']);
     expect(sudo[1]!.args).toEqual(['systemctl', 'enable', '--now', 'ollama.service']);
     expect(sudo).toHaveLength(2);
-    expect(steps.filter((s) => s.cmd === 'ollama').map((s) => s.args)).toEqual([['pull', 'qwen3:4b'], ['pull', 'embeddinggemma'], ['pull', 'qwen3-vl:4b']]);
+    expect(steps.filter((s) => s.cmd === 'ollama').map((s) => s.args)).toEqual([['pull', 'qwen3:4b'], ['pull', 'embeddinggemma']]);
     expect(steps.find((s) => s.cmd === 'git')!.args).toEqual(['-c', 'advice.detachedHead=false', 'clone', '--quiet', '--depth', '1', '--branch', 'v1.9.5', 'https://github.com/ggml-org/whisper.cpp', '/home/j/.local/share/astra/whisper/whisper.cpp']);
     expect(steps.find((s) => s.cmd === 'curl')!.args.at(-1)).toBe('https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin');
     expect(plan(['music'], c, w).map((s) => s.cmd)).toEqual(['sudo']);
+    // Photos on this computer: Ollama started once even with the local AI too, then its picture model.
+    const photos = plan(['photos', 'local'], c, w);
+    expect(photos.filter((s) => s.cmd === 'sudo').map((s) => s.args[0])).toEqual(['pacman', 'systemctl']);
+    expect(photos.filter((s) => s.cmd === 'ollama').map((s) => s.args[1])).toEqual(['qwen3:4b', 'embeddinggemma', 'qwen3-vl:4b']);
     // Already downloaded: fetch the tag and check it out instead of cloning again.
     expect(plan(['voice'], c, w, true).filter((s) => s.cmd === 'git').map((s) => s.args[2])).toEqual(['fetch', 'checkout']);
   });

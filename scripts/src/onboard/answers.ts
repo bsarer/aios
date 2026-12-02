@@ -19,6 +19,10 @@ export interface ProviderPreset {
   defaultModel?: string;
   /** The knowledge base's cloud model ([knowledge] cloudModel) for a new or unset config: the knowledge bake-off's pick. */
   knowledgeModel?: string;
+  /** The cloud model that describes photos ([files] pictureModel) for a new or unset config. */
+  pictureModel?: string;
+  /** An estimate in USD for 1,000 photos with pictureModel, shown in Settings. */
+  pictureCostPer1000?: number;
   baseUrl: string;
   extraBody: Record<string, unknown>;
   extraHeaders: Record<string, string>;
@@ -32,6 +36,8 @@ export function readPresets(raw: Record<string, unknown>): Record<string, Provid
     keyUrl: z.url({ protocol: /^https$/ }),
     defaultModel: z.string().min(1).max(200).optional(),
     knowledgeModel: z.string().min(1).max(200).optional(),
+    pictureModel: z.string().min(1).max(200).optional(),
+    pictureCostPer1000: z.number().min(0).max(1000).optional(),
     baseUrl: z.url({ protocol: /^https$/ }),
     extraBody: z.record(z.string(), z.unknown()),
     extraHeaders: z.record(z.string(), z.string()),
@@ -121,6 +127,11 @@ export const SetupAnswers = z.strictObject({
   wallpaper: z
     .strictObject({ change: z.enum(['keep', 'new', 'remove', 'sample']), dim: WallpaperDim, sample: z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/).optional() })
     .default({ change: 'keep', dim: 'medium' }),
+  /**
+   * Photo descriptions for search (`[files] pictures`, `picturesPerDay`): in the cloud (sent to the
+   * provider's photo model), on this computer, or off. Left out: kept as they were.
+   */
+  photos: z.strictObject({ mode: z.enum(['cloud', 'local', 'off']), perDay: z.int().min(0).max(10_000) }).optional(),
   /** Older messages fade while the user is away from the chat (`[ui] fade`). */
   chat: z.strictObject({ fade: z.boolean() }).default({ fade: true }),
   /** Photo frames beside the chat (`[frames]`): a folder in the home folder or a full path. Left out: kept as they were. */
@@ -201,9 +212,10 @@ export function buildConfig(
     chat,
     triage: { ...chat },
     nightly: { ...chat },
-    // Photos: a vision model is kept when set, else taken from Ollama when it has one.
-    ...(a.local
-      ? { local: LocalModelConfig.parse({ ...(found.vision ? { visionModel: found.vision } : {}), ...(existing?.models.local ?? {}), model: a.local }) }
+    // Photos: a vision model is kept when set, else taken from Ollama when it has one. Photos on
+    // this computer with no local model chosen use the picture model for both.
+    ...(a.local || (a.photos?.mode === 'local' && found.vision)
+      ? { local: LocalModelConfig.parse({ ...(found.vision ? { visionModel: found.vision } : {}), ...(existing?.models.local ?? {}), model: a.local ?? found.vision }) }
       : {}),
   };
 
@@ -239,7 +251,7 @@ export function buildConfig(
     user: { name: a.name, timezone: a.timezone },
     models,
     mail,
-    files: { ...(base?.files ?? {}), roots, saveTo },
+    files: filesSection(a, base, preset, prevChat?.baseUrl === baseUrl, roots, saveTo),
     docs: {
       ...(base?.docs ?? {}),
       enabled: docsOn,
@@ -268,6 +280,23 @@ function knowledgeSection(base: AiosConfig | null, preset: ProviderPreset | unde
   const { cloudModel: before, ...rest } = base?.knowledge ?? KnowledgeConfig.parse({});
   const cloudModel = (sameProvider ? before : undefined) ?? preset?.knowledgeModel;
   return { ...rest, ...(cloudModel ? { cloudModel } : {}) };
+}
+
+/**
+ * Folders and photo descriptions. The cloud photo model set before is kept while the provider
+ * stays the same; otherwise the provider preset's pick (providers.json `pictureModel`), or none,
+ * and then cloud descriptions wait for one to be set.
+ */
+function filesSection(a: SetupAnswers, base: AiosConfig | null, preset: ProviderPreset | undefined, sameProvider: boolean, roots: string[], saveTo: string): Partial<AiosConfig['files']> {
+  const { pictureModel: before, ...rest } = base?.files ?? ({} as Partial<AiosConfig['files']>);
+  const pictureModel = (sameProvider ? before : undefined) ?? preset?.pictureModel;
+  return {
+    ...rest,
+    roots,
+    saveTo,
+    ...(pictureModel ? { pictureModel } : {}),
+    ...(a.photos ? { pictures: a.photos.mode, picturesPerDay: a.photos.perDay } : {}),
+  };
 }
 
 /** SG1: on only with a linked number: the one just linked, or the one linked before. */
@@ -305,6 +334,7 @@ export function summarize(c: AiosConfig | null, presets: Record<string, Provider
     local: c.models.local?.model ?? null,
     mail: { address: c.mail.address, imap: { host: c.mail.imap.host, port: c.mail.imap.port }, smtp: { host: c.mail.smtp.host, port: c.mail.smtp.port } },
     folders: c.files.roots,
+    photos: { mode: c.files.pictures, perDay: c.files.picturesPerDay, model: c.files.pictureModel ?? null, vision: c.models.local?.visionModel ?? null },
     apps: { docs: c.docs.enabled, video: c.video.enabled, builder: c.builder.enabled, voice: !!c.models.speech },
     autostart: c.ui.kiosk,
     fade: c.ui.fade,

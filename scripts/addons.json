@@ -14,11 +14,19 @@
   },
   "local": {
     "label": "Private local AI",
-    "blurb": "Ollama on this computer, for system checks, the morning brief, finding files by meaning and describing your photos. About 7 GB.",
+    "blurb": "Ollama on this computer, for system checks, the morning brief and finding files by meaning. About 3 GB.",
     "packages": ["ollama"],
     "bins": ["ollama"],
     "systemService": "ollama.service",
-    "pull": ["qwen3:4b", "embeddinggemma", "qwen3-vl:4b"]
+    "pull": ["qwen3:4b", "embeddinggemma"]
+  },
+  "photos": {
+    "label": "Photos on this computer",
+    "blurb": "Describes your photos for search with a small model on this computer (qwen3-vl:4b), so they never leave it. About 3.5 GB with Ollama.",
+    "packages": ["ollama"],
+    "bins": ["ollama"],
+    "systemService": "ollama.service",
+    "pull": ["qwen3-vl:4b"]
   },
   "voice": {
     "label": "Speak to Astra",

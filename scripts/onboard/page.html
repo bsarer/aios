@@ -21,10 +21,12 @@
   nav button[aria-current="step"] .dot { background:var(--accent); color:var(--bg); border:0; }
   main { flex:1; padding:40px 48px 120px; max-width:760px; }
   h1 { font-size:28px; margin:0 0 6px; }
+  h2 { font-size:17px; margin:28px 0 4px; }
+  #photos-per-day { width:120px; }
   .lead { color:var(--dim); margin:0 0 24px; }
   label { display:block; font-weight:600; margin:18px 0 6px; }
   .hint { color:var(--mute); font-size:13px; margin-top:4px; }
-  input[type=text], input[type=email], input[type=password], input[type=url], select { width:100%; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  input[type=text], input[type=email], input[type=password], input[type=url], input[type=number], select { width:100%; font:inherit; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
   input:focus-visible, button:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   .row { display:flex; gap:12px; align-items:center; }
   .row > * { flex:1; }
@@ -116,8 +118,8 @@
   let step = 0, seen = 0, S = null, editing = false;
   const A = { name: '', timezone: '', ai: { provider: 'openrouter', baseUrl: '', model: '', key: '' }, local: null,
     mail: { address: '', password: '', imap: { host: '', port: 993 }, smtp: { host: '', port: 465 } },
-    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2, pick: 'all', skipScreenshots: true } };
-  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false, photos: null, photosBusy: false, photosErr: null, photosTouched: false };
+    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2, pick: 'all', skipScreenshots: true }, photos: { mode: 'cloud', perDay: 200 } };
+  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false, photos: null, photosBusy: false, photosErr: null, photosTouched: false, photosAddon: null };
 
   // Photo frames: the photos the window may tick, by number only (names stay in Astra). A listing
   // counts only for the folder and screenshot choice it was made for.
@@ -175,6 +177,53 @@
   }
   const field = (label, input, hint) => [el('label', { for: input.id, text: label }), input, hint ? el('div', { class: 'hint' }, hint) : null];
   const bind = (obj, key, attrs, after) => el('input', { ...attrs, value: obj[key] ?? '', oninput: (e) => { obj[key] = e.target.value; if (after) after(); } });
+
+  // Photo descriptions: so "the photo of the receipt" finds a photo. In the cloud they are sent to the
+  // provider's photo model; on this computer they need Ollama's picture model (the Photos add-on).
+  function cloudPhotoModel() {
+    const preset = S.presets.find((p) => p.id === A.ai.provider);
+    const kept = S.existing && S.existing.ai.provider === A.ai.provider && S.existing.photos ? S.existing.photos.model : null;
+    return kept || (preset && preset.pictureModel) || null;
+  }
+  // The preset's own estimate, only for the preset's own photo model.
+  function photoCost(model) {
+    const preset = S.presets.find((p) => p.id === A.ai.provider);
+    return preset && preset.pictureModel === model && preset.pictureCostPer1000 ? `, about US$` + preset.pictureCostPer1000 + ` for 1,000 photos with ${model}` : ` by ${model}`;
+  }
+  function photosSection() {
+    const cloud = cloudPhotoModel();
+    const vision = S.apps.vision || (S.existing && S.existing.photos && S.existing.photos.vision) || null;
+    const provider = (S.presets.find((p) => p.id === A.ai.provider) || { label: 'your AI provider' }).label;
+    const modes = [
+      ['cloud', 'In the cloud', cloud ? `Sent to ${provider} (${cloud})` : `${provider} has no photo model set`],
+      ['local', 'On this computer', vision ? `Ready: ${vision}` : 'Needs a 3.3 GB download'],
+      ['off', 'Off', 'Found by name and date only'],
+    ];
+    const download = el('button', { type: 'button', class: 'btn', id: 'photos-download', disabled: !!T.photosAddon && T.photosAddon.ok, onclick: async () => {
+      download.disabled = true;
+      T.photosAddon = await call('addons', { ids: ['photos'] });
+      render();
+    } }, 'Download the photo model');
+    const again = el('button', { type: 'button', class: 'btn', id: 'photos-check', onclick: async () => {
+      again.disabled = true; again.textContent = 'Checking…';
+      const fresh = await call('state');
+      S.addons = fresh.addons; S.apps = fresh.apps; S.ollama = fresh.ollama;
+      T.photosAddon = null;
+      render();
+    } }, 'Check again');
+    return [
+      el('h2', { text: 'Describe my photos' }),
+      el('p', { class: 'hint', text: 'Astra can describe each photo in these folders in a sentence, so you can find it by what is in it (“the photo of the receipt”, “beach photos from July”).' }),
+      el('div', { class: 'cards', role: 'group', 'aria-label': 'Photo descriptions' }, modes.map(([id, name, hint]) => el('button', { type: 'button', class: 'card', 'data-photos': id, 'aria-pressed': String(A.photos.mode === id), onclick: () => { A.photos.mode = id; render(); } }, el('b', { text: name }), el('small', { text: hint })))),
+      A.photos.mode === 'cloud' ? el('div', { class: 'note', id: 'photos-cloud-note', text: cloud
+        ? `Your photos are sent to ${provider} to be described${photoCost(cloud)}; your daily cost cap still applies. Pick “On this computer” or “Off” to keep them here.`
+        : `${provider} has no photo model in Astra yet, so no photos are described. Pick “On this computer”, or set [files] pictureModel in the config.` }) : null,
+      A.photos.mode === 'local' ? (vision
+        ? el('div', { class: 'note', text: `Photos are described by ${vision} on this computer and never leave it. It is slower than the cloud.` })
+        : el('div', { class: 'note' }, el('div', { text: 'Photos never leave this computer. This needs Ollama and a small picture model (about 3.3 GB), installed in a terminal after one password.' }), el('div', { class: 'gap' }, download, ' ', again), result(T.photosAddon))) : null,
+      A.photos.mode !== 'off' ? field('Photos described per day, at most', el('input', { id: 'photos-per-day', type: 'number', min: '0', max: '10000', step: '1', value: String(A.photos.perDay), oninput: (e) => { const n = Number.parseInt(e.target.value, 10); A.photos.perDay = Number.isFinite(n) ? Math.min(10000, Math.max(0, n)) : 0; } }), 'The rest wait for the next day. 0 pauses it.') : null,
+    ];
+  }
 
   // SG1: the number linked in this window, or the one linked before.
   function signalNumber() {
@@ -303,6 +352,7 @@
         el('input', { type: 'checkbox', id: 'f-' + f.path, checked: A.folders.includes(f.path), onchange: (e) => { A.folders = e.target.checked ? [...A.folders, f.path] : A.folders.filter((x) => x !== f.path); } }),
         el('label', { for: 'f-' + f.path, class: 'flat', text: f.path }))),
       el('p', { class: 'hint', text: 'Up to eight folders. Others can be added later in ~/.config/astra/config.toml.' }),
+      photosSection(),
     ],
     addons: () => {
       const missing = S.addons.filter((a) => !a.installed);
@@ -477,6 +527,7 @@
           el('li', { text: `AI: ${(S.presets.find((p) => p.id === A.ai.provider) || { label: 'your provider' }).label}, ${A.ai.model}${A.local ? `, and ${A.local} on this computer` : ''}.` }),
           el('li', { text: `Mail: ${A.mail.address}.` }),
           el('li', { text: `Folders: ${A.folders.join(', ')}.` }),
+          el('li', { text: A.photos.mode === 'cloud' ? (cloudPhotoModel() ? `Photos: described in the cloud by ${cloudPhotoModel()}, up to ${A.photos.perDay} a day.` : 'Photos: not described (no cloud photo model).') : A.photos.mode === 'local' ? `Photos: described on this computer, up to ${A.photos.perDay} a day.` : 'Photos: not described.' }),
           A.signal.enabled && signalNumber() ? el('li', { text: `Signal: ${signalNumber()}.` }) : null,
           A.wallpaper.change === 'new' ? el('li', { text: 'Wallpaper: your new picture behind the chat.' }) : A.wallpaper.change === 'sample' ? el('li', { text: `Wallpaper: ${((S.wallpaper.samples || []).find((x) => x.id === A.wallpaper.sample) || { label: 'a sample' }).label}.` }) : A.wallpaper.change === 'remove' ? el('li', { text: 'Wallpaper: none.' }) : null,
           A.frames.enabled ? el('li', { text: `Photo frames: ${A.frames.count} from ${A.frames.folder.trim() || '~/Pictures'}, ${A.frames.pick === 'chosen' ? (photosFor() ? `the ${photosFor().picked.size} you picked` : 'the photos you picked') : 'all photos'}${A.frames.skipScreenshots ? ', no screenshots' : ''}.` }) : null),
@@ -581,7 +632,7 @@
     A.folders = e ? [...e.folders] : offered.filter((f) => ['~/Documents', '~/Downloads', '~/Pictures', '~/Music', '~/Videos'].includes(f));
     if (e) for (const f of e.folders) if (!offered.includes(f)) S.folders.push({ path: f });
     if (!e) A.apps.voice = !!S.apps.speech;
-    if (e) { A.apps = { ...e.apps }; A.desktop.autostart = e.autostart; A.monitor = e.monitor; A.signal.enabled = !!(e.signal && e.signal.enabled); A.chat.fade = e.fade !== false; if (e.frames) A.frames = { ...A.frames, ...e.frames }; }
+    if (e) { A.apps = { ...e.apps }; A.desktop.autostart = e.autostart; A.monitor = e.monitor; A.signal.enabled = !!(e.signal && e.signal.enabled); A.chat.fade = e.fade !== false; if (e.frames) A.frames = { ...A.frames, ...e.frames }; if (e.photos) A.photos = { mode: e.photos.mode, perDay: e.photos.perDay }; }
     if (!A.monitor && S.screens.length > 1) A.monitor = (S.screens.find((s) => s.focused) || S.screens[0]).name;
     if (S.wallpaper && S.wallpaper.current) A.wallpaper.dim = S.wallpaper.current.dim;
     if (e) { seen = STEPS.length - 1; T.mailProvider = undefined; }

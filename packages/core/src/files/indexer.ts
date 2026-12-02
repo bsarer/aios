@@ -81,10 +81,11 @@ export interface FileIndexerOptions {
   summariesPerDay: number;
   maxFiles: number;
   /**
-   * Pictures described by the local vision model ([models.local] visionModel), named by `model`;
-   * without it, pictures get facts and dates only. They share summariesPerDay with the files.
+   * Pictures described by `model` on `role` ([files] pictures: the cloud photo model on the photo
+   * client's triage role, or the local vision model); without it, pictures get facts and dates
+   * only. At most `perDay` a day, apart from summariesPerDay.
    */
-  pictures?: { describer: SummaryModel; model: string } | undefined;
+  pictures?: { describer: SummaryModel; model: string; role: 'local' | 'triage'; perDay: number } | undefined;
   /** F3: the local embedding model; without it, files get no meaning vectors. */
   embedder?: Embedder | undefined;
   /** Watch the folders for changes (off in tests). */
@@ -99,8 +100,10 @@ export interface IndexStatus extends CatalogStats {
   truncated: boolean;
   /** F3: whether search by meaning is on. */
   meaning: boolean;
-  /** Whether pictures are described (by the local vision model). */
+  /** Whether pictures are described, and how many today. */
   pictures: boolean;
+  picturesToday: number;
+  picturesPerDay: number;
 }
 
 export class FileIndexer {
@@ -123,7 +126,7 @@ export class FileIndexer {
   }
 
   async start(): Promise<void> {
-    // Pictures skipped before a vision model was set (or with another one) get a try with this one.
+    // Pictures skipped before photos were described (or with another model) get a try with this one.
     if (this.o.pictures && this.o.store.getSetting('file_pictures_model') !== this.o.pictures.model) {
       const n = this.o.catalog.retrySkippedPictures();
       this.o.store.setSetting('file_pictures_model', this.o.pictures.model);
@@ -257,16 +260,17 @@ export class FileIndexer {
     return { key, n: Number(this.o.store.getSetting(key) ?? 0) };
   }
 
-  private underAllowance(): boolean {
-    return this.summariesToday().n < this.o.summariesPerDay;
+  private picturesToday(): { key: string; n: number } {
+    const key = `file_pictures:${startOfDay(this.clock(), this.o.timeZone)}`;
+    return { key, n: Number(this.o.store.getSetting(key) ?? 0) };
   }
 
   private mayDescribe(): boolean {
-    return !!this.o.model && this.clock() >= this.modelBlockedUntil && this.underAllowance();
+    return !!this.o.model && this.clock() >= this.modelBlockedUntil && this.summariesToday().n < this.o.summariesPerDay;
   }
 
   private mayDescribePictures(): boolean {
-    return !!this.o.pictures && this.clock() >= this.pictureBlockedUntil && this.underAllowance();
+    return !!this.o.pictures && this.clock() >= this.pictureBlockedUntil && this.picturesToday().n < this.o.pictures.perDay;
   }
 
   /** Reads facts and writes summaries until nothing is left that may be done now. */
@@ -366,12 +370,12 @@ export class FileIndexer {
     }
     if (!this.mayDescribePictures()) return;
     const p = this.o.pictures!;
-    await this.describe(f, 'pictures', () => describePicture(p.describer, { display: this.o.roots.display(f.path), kind: 'image', facts: reading.facts }, { mediaType, base64: bytes.toString('base64') }));
+    await this.describe(f, 'pictures', () => describePicture(p.describer, { display: this.o.roots.display(f.path), kind: 'image', facts: reading.facts }, { mediaType, base64: bytes.toString('base64') }, p.role));
   }
 
   /** One description within today's allowance; a model that can't answer now blocks only its own kind. */
   private async describe(f: IndexedFile, which: 'model' | 'pictures', call: () => Promise<{ summary: string; keywords: string[] }>): Promise<void> {
-    const day = this.summariesToday();
+    const day = which === 'pictures' ? this.picturesToday() : this.summariesToday();
     this.o.store.setSetting(day.key, String(day.n + 1));
     try {
       const s = await call();
@@ -402,7 +406,7 @@ export class FileIndexer {
   }
 
   status(): IndexStatus {
-    return { ...this.o.catalog.stats(), scanning: !!this.scanning || !!this.working, summariesToday: this.summariesToday().n, summariesPerDay: this.o.summariesPerDay, truncated: this.truncated, meaning: !!this.o.embedder, pictures: !!this.o.pictures };
+    return { ...this.o.catalog.stats(), scanning: !!this.scanning || !!this.working, summariesToday: this.summariesToday().n, summariesPerDay: this.o.summariesPerDay, truncated: this.truncated, meaning: !!this.o.embedder, pictures: !!this.o.pictures, picturesToday: this.picturesToday().n, picturesPerDay: this.o.pictures?.perDay ?? 0 };
   }
 }
 
@@ -412,6 +416,7 @@ export function indexStatusText(s: IndexStatus): string {
   return [
     `${s.files} file${s.files === 1 ? '' : 's'} in the index, ${read} read${s.factsPending ? `, ${s.factsPending} still to read` : ''}.`,
     `${s.summarized} described${s.summaryPending ? `, ${s.summaryPending} waiting` : ''}; ${s.summariesToday} of ${s.summariesPerDay} descriptions used today.`,
+    s.pictures ? `${s.picturesToday} of ${s.picturesPerDay} photo descriptions used today.` : '',
     s.meaning ? `${s.embedded} searchable by meaning${s.vectorPending ? `, ${s.vectorPending} waiting` : ''}.` : '',
     s.truncated ? 'The folders hold more files than [files] maxIndexedFiles; the rest are left out.' : '',
   ]

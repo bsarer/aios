@@ -1269,9 +1269,41 @@ async function main(): Promise<void> {
     check('the card closes by itself after saving', await waitFor(async () => (await fbCard()) === 0, 4000));
     if (await note.count()) await page.getByTestId('passing-note-close').click();
     check('the passing note is gone (closed, or timed out)', await waitFor(async () => (await note.count()) === 0));
+    // A picture pasted into the card (Ctrl+V) is saved with the idea and shown in "See what I've saved".
+    await page.getByTestId('feedback').click();
+    await page.getByTestId('feedback-text').fill('The top hint overlaps the chat');
+    await page.getByTestId('feedback-text').evaluate(async (el: { dispatchEvent: (e: unknown) => boolean }) => {
+      const g = globalThis as unknown as { document: { createElement: (t: string) => { width: number; height: number; getContext: (c: string) => { fillStyle: string; fillRect: (...n: number[]) => void }; toBlob: (cb: (b: Blob | null) => void, t: string) => void } }; DataTransfer: new () => { items: { add: (f: File) => void } }; ClipboardEvent: new (t: string, o: unknown) => unknown };
+      const c = g.document.createElement('canvas');
+      c.width = 160;
+      c.height = 90;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#7aa2f7';
+      ctx.fillRect(0, 0, 160, 90);
+      const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
+      const dt = new g.DataTransfer();
+      if (blob) dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+      el.dispatchEvent(new g.ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    check('a pasted picture shows under the text box', await waitFor(async () => (await page.getByTestId('feedback-picture').count()) === 1));
+    await shot(page, 'feedback-pasted-picture');
+    await page.getByTestId('feedback-save').click();
+    check('the idea is saved with its picture', await waitFor(async () => (await note.count()) === 1 && /idea #2 with its picture/.test(await note.innerText())));
+    if (await note.count()) await page.getByTestId('passing-note-close').click();
+    await waitFor(async () => (await note.count()) === 0);
+    check('the card closes by itself after saving a picture', await waitFor(async () => (await fbCard()) === 0, 4000));
     await page.getByTestId('feedback').click();
     await page.getByTestId('feedback-list').click();
-    check('"See what I\'ve saved" lists it, kind and line break kept', await waitFor(async () => (await lastNotice()).includes('Problem: The brief opened twice\nafter a restart')), await lastNotice());
+    check('"See what I\'ve saved" lists both in the card, kind and line break kept', await waitFor(async () => (await page.getByTestId('feedback-idea').count()) === 2 && (await page.getByTestId('feedback-saved-list').innerText()).includes('Problem: The brief opened twice\nafter a restart')), await page.getByTestId('feedback-card').innerText());
+    check('its picture shows as a thumbnail', await waitFor(async () => (await page.getByTestId('feedback-idea-picture').count()) === 1 && (await page.getByTestId('feedback-idea-picture').evaluate((img: { naturalWidth: number }) => img.naturalWidth)) === 160));
+    await shot(page, 'feedback-saved-list');
+    await page.getByTestId('feedback-idea-picture').click();
+    check('a thumbnail opens the picture full size', await waitFor(async () => (await page.getByTestId('feedback-viewer').count()) === 1));
+    await shot(page, 'feedback-picture-full');
+    await page.keyboard.press('Escape');
+    check('Esc closes the picture and keeps the list', await waitFor(async () => (await page.getByTestId('feedback-viewer').count()) === 0 && (await page.getByTestId('feedback-saved-list').count()) === 1));
+    await page.keyboard.press('Escape');
+    await waitFor(async () => (await fbCard()) === 0);
 
     // The gear opens settings; this checkout has no /usr/bin/astra, so it says to use a terminal.
     check('the Settings gear is in the status strip', (await page.getByTestId('settings').count()) === 1);

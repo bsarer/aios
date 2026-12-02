@@ -986,8 +986,10 @@ export class Shell {
         }
         const r = f.add(cmd.text, this.clock());
         if ('error' in r) return say(r.error);
-        this.o.audit.append({ kind: 'feedback', event: 'add', chars: r.text.length });
-        return pass(this.warm(`Thanks, saved idea #${f.list().length}. /feedback list shows them all.`, `Saved as idea #${f.list().length}. /feedback list shows them all.`));
+        const pics = r.images?.length ?? 0;
+        this.o.audit.append({ kind: 'feedback', event: 'add', chars: r.text.length, ...(pics ? { pictures: pics } : {}) });
+        const withPics = pics ? ` with ${pics === 1 ? 'its picture' : `its ${pics} pictures`}` : '';
+        return pass(this.warm(`Thanks, saved idea #${f.list().length}${withPics}. /feedback list shows them all.`, `Saved as idea #${f.list().length}${withPics}. /feedback list shows them all.`));
       }
       case 'feedback_remove': {
         const f = this.o.feedback;

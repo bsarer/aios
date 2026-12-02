@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ClipboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 /**
  * The floating Feedback button, bottom right. A click opens a small card for an idea, a problem or
  * something the user likes. Saving sends `/feedback <kind>: <text>` exactly like typing it, so the
  * words reach feedback.jsonl only through Shell's /feedback command and never the model.
+ *
+ * Pictures: Ctrl+V in the card adds a pasted picture (up to 3). On Save each one is posted to
+ * /feedback-image, which only holds it in memory, and the /feedback line ends with
+ * `[pictures: <id>…]` so Shell's /feedback saves them with the idea. "See what I've saved" shows the
+ * ideas in the card (from /feedback-list), with thumbnails that open full size.
  */
 const KINDS = [
   { id: 'idea', label: 'Idea', icon: '💡', prefix: 'Idea', hint: 'What would make Astra better?' },
@@ -13,13 +18,65 @@ const KINDS = [
 type Kind = (typeof KINDS)[number]['id'];
 
 export const FEEDBACK_MAX = 3900;
+/** Pictures per idea; core checks the same number. */
+export const FEEDBACK_MAX_PICTURES = 3;
+/** Core refuses a bigger picture (the wallpaper's limit). */
+export const FEEDBACK_PICTURE_BYTES = 15 * 1024 * 1024;
+const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
-/** The command the card sends: one kind word, then the user's own text. */
-export function feedbackCommand(kind: Kind, text: string): string | null {
+/** The command the card sends: one kind word, the user's own text, then any held pictures' ids. */
+export function feedbackCommand(kind: Kind, text: string, pictureIds: string[] = []): string | null {
   const t = text.trim();
   if (!t) return null;
   const k = KINDS.find((x) => x.id === kind) ?? KINDS[0];
-  return `/feedback ${k.prefix}: ${t.slice(0, FEEDBACK_MAX)}`;
+  const ids = pictureIds.filter((id) => /^[0-9a-f-]{36}$/.test(id)).slice(0, FEEDBACK_MAX_PICTURES);
+  return `/feedback ${k.prefix}: ${t.slice(0, FEEDBACK_MAX)}${ids.length ? ` [pictures: ${ids.join(' ')}]` : ''}`;
+}
+
+/** The pictures on a paste, or an error line when there are too many or one won't do. */
+export function pastedPictures(files: { type: string; size: number }[], already: number): { ok: number[]; error: string | null } {
+  const ok: number[] = [];
+  let error: string | null = null;
+  files.forEach((f, i) => {
+    if (!f.type.startsWith('image/')) return;
+    if (!PICTURE_TYPES.has(f.type)) error = 'That picture type won’t do. Paste a PNG, JPEG, WebP or GIF.';
+    else if (f.size > FEEDBACK_PICTURE_BYTES) error = 'That picture is too big (over 15 MB).';
+    else if (already + ok.length >= FEEDBACK_MAX_PICTURES) error = `Up to ${FEEDBACK_MAX_PICTURES} pictures for one idea.`;
+    else ok.push(i);
+  });
+  return { ok, error };
+}
+
+/** One saved idea, as /feedback-list gives it. */
+export interface SavedIdea {
+  n: number;
+  at: string;
+  text: string;
+  images: string[];
+}
+
+/** Checks /feedback-list's answer; anything that isn't one is dropped. */
+export function parseIdeas(data: unknown): SavedIdea[] {
+  const ideas = (data as { ideas?: unknown } | null)?.ideas;
+  if (!Array.isArray(ideas)) return [];
+  return ideas.flatMap((x: unknown) => {
+    const o = x as Partial<SavedIdea> | null;
+    if (!o || typeof o.n !== 'number' || typeof o.at !== 'string' || typeof o.text !== 'string' || !Array.isArray(o.images)) return [];
+    const images = o.images.filter((n): n is string => typeof n === 'string' && /^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/.test(n));
+    return [{ n: o.n, at: o.at, text: o.text, images }];
+  });
+}
+
+async function postPicture(blob: Blob): Promise<string> {
+  const res = await fetch('/feedback-image', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: blob });
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; id?: unknown; message?: unknown } | null;
+  if (!res.ok || !body?.ok || typeof body.id !== 'string') throw new Error(typeof body?.message === 'string' ? body.message : 'I couldn’t keep that picture. Try again.');
+  return body.id;
+}
+
+interface Picture {
+  blob: Blob;
+  url: string;
 }
 
 export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend: (text: string) => void }) {
@@ -27,11 +84,33 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
   const [kind, setKind] = useState<Kind>('idea');
   const [text, setText] = useState('');
   const [saved, setSaved] = useState(false);
+  const [pictures, setPictures] = useState<Picture[]>([]);
+  const [savedPictures, setSavedPictures] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'write' | 'list'>('write');
+  const [ideas, setIdeas] = useState<SavedIdea[] | null>(null);
+  const [viewer, setViewer] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
 
+  const dropPictures = useCallback(() => {
+    setPictures((ps) => {
+      for (const p of ps) URL.revokeObjectURL(p.url);
+      return [];
+    });
+  }, []);
+  const loadIdeas = useCallback(async () => {
+    try {
+      const res = await fetch('/feedback-list');
+      setIdeas(res.ok ? parseIdeas(await res.json()) : []);
+    } catch {
+      setIdeas([]);
+    }
+  }, []);
+
   useEffect(() => {
-    if (open) box.current?.focus();
-  }, [open, kind]);
+    if (open && view === 'write') box.current?.focus();
+  }, [open, kind, view]);
   useEffect(() => {
     if (!saved) return;
     const t = window.setTimeout(() => {
@@ -44,13 +123,50 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
   const close = () => {
     setOpen(false);
     setSaved(false);
+    setView('write');
+    setViewer(null);
+    setError(null);
   };
-  const save = () => {
-    const cmd = feedbackCommand(kind, text);
-    if (!cmd || disabled) return;
-    onSend(cmd);
-    setText('');
-    setSaved(true);
+  const save = async () => {
+    if (!feedbackCommand(kind, text) || disabled || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const ids: string[] = [];
+      for (const p of pictures) ids.push(await postPicture(p.blob));
+      const cmd = feedbackCommand(kind, text, ids);
+      if (!cmd) return;
+      onSend(cmd);
+      setText('');
+      setSavedPictures(ids.length);
+      dropPictures();
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'I couldn’t keep that picture. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const onPaste = (e: ClipboardEvent) => {
+    const files = [...e.clipboardData.files];
+    if (!files.some((f) => f.type.startsWith('image/'))) return;
+    e.preventDefault();
+    const r = pastedPictures(files, pictures.length);
+    setError(r.error);
+    const add = r.ok.flatMap((i) => (files[i] ? [{ blob: files[i], url: URL.createObjectURL(files[i]) }] : []));
+    if (add.length) setPictures((ps) => [...ps, ...add]);
+  };
+  const removePicture = (i: number) =>
+    setPictures((ps) => {
+      const p = ps[i];
+      if (p) URL.revokeObjectURL(p.url);
+      return ps.filter((_, k) => k !== i);
+    });
+  const removeIdea = (n: number) => {
+    onSend(`/feedback remove ${n}`);
+    // Numbers move up after a removal: show nothing to click until the list is read again.
+    setIdeas(null);
+    window.setTimeout(() => void loadIdeas(), 400);
   };
   const current = KINDS.find((k) => k.id === kind) ?? KINDS[0];
 
@@ -63,14 +179,17 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
           data-testid="feedback-card"
           role="dialog"
           aria-label="Share feedback"
+          tabIndex={-1}
+          onPaste={view === 'write' && !saved ? onPaste : undefined}
           className="glass w-[min(360px,calc(100vw-40px))] rounded-2xl p-4 shadow-2xl"
           style={{ border: '1px solid var(--border)', background: 'color-mix(in srgb, var(--bg) 90%, transparent)' }}
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
-              // Close the card only: don't also stop a reply.
+              // Close the picture, else the card: don't also stop a reply.
               e.preventDefault();
               e.stopPropagation();
-              close();
+              if (viewer) setViewer(null);
+              else close();
             }
           }}
         >
@@ -81,7 +200,54 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
               </div>
               <div className="text-[16px] font-medium">Thanks, it's saved</div>
               <div className="text-[13px]" style={{ color: 'var(--muted)' }}>
-                It's on your list for the next review.
+                {savedPictures ? `With ${savedPictures === 1 ? 'your picture' : `your ${savedPictures} pictures`}. ` : ''}It's on your list for the next review.
+              </div>
+            </div>
+          ) : view === 'list' ? (
+            <div data-testid="feedback-saved-list">
+              <div className="mb-2 flex items-center justify-between">
+                <button type="button" onClick={() => setView('write')} className="rounded-md px-1 text-[13px]" style={{ color: 'var(--muted)' }} data-testid="feedback-back">
+                  ← Back
+                </button>
+                <div className="text-[16px] font-semibold">What you've saved</div>
+                <button type="button" onClick={close} aria-label="Close" className="rounded-md px-1.5 text-lg leading-none" style={{ color: 'var(--muted)' }}>
+                  ×
+                </button>
+              </div>
+              <div className="max-h-[min(420px,60vh)] overflow-y-auto pr-1">
+                {ideas === null ? (
+                  <div className="py-4 text-center text-[13px]" style={{ color: 'var(--muted)' }}>
+                    Loading…
+                  </div>
+                ) : ideas.length === 0 ? (
+                  <div className="py-4 text-center text-[13px]" style={{ color: 'var(--muted)' }}>
+                    Nothing saved yet.
+                  </div>
+                ) : (
+                  [...ideas].reverse().map((idea) => (
+                    <div key={`${idea.n}-${idea.at}`} data-testid="feedback-idea" className="mb-2 rounded-xl px-3 py-2" style={{ background: 'var(--panel)' }}>
+                      <div className="flex items-center justify-between text-[12px]" style={{ color: 'var(--muted)' }}>
+                        <span>
+                          #{idea.n} · {idea.at.slice(0, 10)}
+                        </span>
+                        <button type="button" disabled={disabled} onClick={() => removeIdea(idea.n)} className="underline-offset-2 hover:underline disabled:opacity-40" data-testid="feedback-idea-remove">
+                          Remove
+                        </button>
+                      </div>
+                      {/* The user's own words, as plain text. */}
+                      <div className="mt-1 whitespace-pre-wrap break-words text-[14px]">{idea.text}</div>
+                      {idea.images.length > 0 && (
+                        <div className="mt-2 flex gap-2">
+                          {idea.images.map((name) => (
+                            <button key={name} type="button" onClick={() => setViewer(name)} aria-label="Open picture" className="overflow-hidden rounded-lg" style={{ border: '1px solid var(--border)' }}>
+                              <img data-testid="feedback-idea-picture" src={`/feedback-image/${name}`} alt="" className="h-14 w-20 object-cover" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           ) : (
@@ -121,7 +287,7 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    save();
+                    void save();
                   }
                 }}
                 placeholder={current.hint}
@@ -129,15 +295,39 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
                 className="w-full resize-none rounded-xl px-3 py-2 text-[15px] outline-none placeholder:opacity-50"
                 style={{ background: 'var(--panel)', border: '1px solid var(--border)' }}
               />
+              {pictures.length > 0 && (
+                <div className="mt-2 flex gap-2" data-testid="feedback-pictures">
+                  {pictures.map((p, i) => (
+                    <div key={p.url} className="relative overflow-hidden rounded-lg" style={{ border: '1px solid var(--border)' }}>
+                      <img data-testid="feedback-picture" src={p.url} alt={`Pasted picture ${i + 1}`} className="h-14 w-20 object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => removePicture(i)}
+                        aria-label={`Remove picture ${i + 1}`}
+                        data-testid="feedback-picture-remove"
+                        className="absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full text-[13px] leading-none"
+                        style={{ background: 'color-mix(in srgb, var(--bg) 80%, transparent)', color: 'var(--fg)' }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {error && (
+                <div role="alert" data-testid="feedback-error" className="mt-2 text-[13px]" style={{ color: 'var(--danger)' }}>
+                  {error}
+                </div>
+              )}
               <div className="mt-3 flex items-center justify-between gap-2">
                 <button
                   type="button"
                   data-testid="feedback-list"
                   onClick={() => {
-                    onSend('/feedback list');
-                    close();
+                    setIdeas(null);
+                    setView('list');
+                    void loadIdeas();
                   }}
-                  disabled={disabled}
                   className="text-[13px] underline-offset-2 hover:underline disabled:opacity-40"
                   style={{ color: 'var(--muted)' }}
                 >
@@ -146,19 +336,41 @@ export function FeedbackButton({ disabled, onSend }: { disabled: boolean; onSend
                 <button
                   type="button"
                   data-testid="feedback-save"
-                  onClick={save}
-                  disabled={!text.trim() || disabled}
+                  onClick={() => void save()}
+                  disabled={!text.trim() || disabled || busy}
                   className="rounded-xl px-4 py-1.5 text-[15px] font-medium disabled:opacity-40"
                   style={{ background: 'var(--accent)', color: 'var(--bg)' }}
                 >
-                  Save
+                  {busy ? 'Saving…' : 'Save'}
                 </button>
               </div>
               <div className="mt-2 text-right text-[11px]" style={{ color: 'var(--muted)' }}>
-                Enter saves · Shift+Enter for a new line · Esc closes
+                Ctrl+V adds a picture · Enter saves · Shift+Enter for a new line · Esc closes
               </div>
             </>
           )}
+        </div>
+      )}
+      {viewer && (
+        // Full size over the chat; a click anywhere or Esc closes it.
+        <div
+          data-testid="feedback-viewer"
+          role="dialog"
+          aria-label="Picture"
+          tabIndex={-1}
+          ref={(el) => el?.focus()}
+          onClick={() => setViewer(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setViewer(null);
+            }
+          }}
+          className="fixed inset-0 z-40 flex cursor-zoom-out items-center justify-center p-8"
+          style={{ background: 'color-mix(in srgb, var(--bg) 85%, transparent)' }}
+        >
+          <img src={`/feedback-image/${viewer}`} alt="Saved feedback picture" className="max-h-full max-w-full rounded-xl shadow-2xl" />
         </div>
       )}
       <button

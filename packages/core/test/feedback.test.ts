@@ -2,14 +2,16 @@
  * /feedback: the user's own improvement ideas, saved as JSON lines and listed back in the chat.
  * Only the user's typing adds one: there is no tool for it, and the ideas never reach the model.
  */
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ServerEvent } from '@aios/shared';
-import { describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AuditLog } from '../src/audit.js';
 import { HELP_TEXT, parseCommand } from '../src/commands.js';
-import { FEEDBACK_MAX_CHARS, FeedbackLog, feedbackListText } from '../src/feedback.js';
+import { FEEDBACK_HOLD_MS, FEEDBACK_MAX_CHARS, FeedbackLog, feedbackListText, splitPictures } from '../src/feedback.js';
+import { createServer } from '../src/server.js';
 import type { Delta, ModelRequest, ModelResult } from '../src/model.js';
 import { Shell } from '../src/shell.js';
 import { Store } from '../src/store.js';
@@ -147,5 +149,162 @@ describe('/feedback in the chat', () => {
 
   it('has no tool, so the model and outside text cannot add an idea', () => {
     expect(ALPHA_TOOLS.some((t) => /feedback/i.test(t.name))).toBe(false);
+  });
+});
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+
+describe('feedback pictures', () => {
+  const at = new Date('2026-12-02T03:00:00Z');
+  const log = () => new FeedbackLog(join(mkdtempSync(join(tmpdir(), 'aios-feedback-')), 'config', 'feedback.jsonl'));
+  const held = (l: FeedbackLog, b: Uint8Array, now = at) => {
+    const r = l.hold(b, now);
+    if ('error' in r) throw new Error(r.error);
+    return r.id;
+  };
+
+  it('splits the card\'s marker off the words, only at the end', () => {
+    const id = '0f8e2c4a-1b2c-4d5e-8f90-123456789abc';
+    expect(splitPictures(`Idea: x [pictures: ${id}]`)).toEqual({ text: 'Idea: x', ids: [id] });
+    expect(splitPictures(`Idea: x [pictures: ${id} ${id}]`).ids).toEqual([id]);
+    expect(splitPictures(`Idea: [pictures: ${id}] then more`)).toEqual({ text: `Idea: [pictures: ${id}] then more`, ids: [] });
+    expect(splitPictures('Idea: [pictures: nope]').ids).toEqual([]);
+  });
+
+  it('holds only pictures by their bytes and writes nothing until the idea is saved', () => {
+    const l = log();
+    expect(l.hold(SVG, at)).toHaveProperty('error');
+    expect(l.hold(new Uint8Array(), at)).toHaveProperty('error');
+    expect(l.hold(new Uint8Array(15 * 1024 * 1024 + 1).fill(0x89), at)).toHaveProperty('error');
+    held(l, PNG);
+    expect(existsSync(l.imagesDir)).toBe(false);
+    expect(existsSync(l.path)).toBe(false);
+  });
+
+  it('saves held pictures with the idea, under names code makes, private to the user', () => {
+    const l = log();
+    const a = held(l, PNG);
+    const b = held(l, JPEG);
+    const r = l.add(`Problem: the brief opened twice [pictures: ${a} ${b}]`, at);
+    if ('error' in r) throw new Error(r.error);
+    expect(r).toEqual({ at: at.toISOString(), text: 'Problem: the brief opened twice', images: [`${a}.png`, `${b}.jpg`] });
+    expect(readdirSync(l.imagesDir).sort()).toEqual([`${a}.png`, `${b}.jpg`].sort());
+    expect(statSync(join(l.imagesDir, `${a}.png`)).mode & 0o777).toBe(0o600);
+    expect(l.image(`${a}.png`)?.type).toBe('image/png');
+    expect(Buffer.from(l.image(`${b}.jpg`)?.bytes ?? []).equals(Buffer.from(JPEG))).toBe(true);
+    // A held picture is used once: the same id again finds nothing.
+    expect(l.add(`again [pictures: ${a}]`, at)).toHaveProperty('error');
+    expect(l.list()).toHaveLength(1);
+  });
+
+  it('refuses unknown, expired and too many pictures, saving nothing', () => {
+    const l = log();
+    expect(l.add('x [pictures: 0f8e2c4a-1b2c-4d5e-8f90-123456789abc]', at)).toHaveProperty('error');
+    const old = held(l, PNG);
+    expect(l.add(`x [pictures: ${old}]`, new Date(at.getTime() + FEEDBACK_HOLD_MS + 1))).toHaveProperty('error');
+    const ids = [1, 2, 3, 4].map(() => held(l, PNG));
+    expect(l.add(`x [pictures: ${ids.join(' ')}]`, at)).toHaveProperty('error');
+    expect(l.list()).toEqual([]);
+    expect(existsSync(l.imagesDir)).toBe(false);
+  });
+
+  it('serves only names code made, regular files whose bytes match, never a link', () => {
+    const l = log();
+    const id = held(l, PNG);
+    l.add(`x [pictures: ${id}]`, at);
+    expect(l.image('../feedback.jsonl')).toBeNull();
+    expect(l.image(`${id}.jpg`)).toBeNull();
+    const other = '0f8e2c4a-1b2c-4d5e-8f90-123456789abc';
+    const outside = join(dirname(l.path), 'secret.png');
+    writeFileSync(outside, PNG);
+    symlinkSync(outside, join(l.imagesDir, `${other}.png`));
+    expect(l.image(`${other}.png`)).toBeNull();
+    writeFileSync(join(l.imagesDir, '1f8e2c4a-1b2c-4d5e-8f90-123456789abc.png'), SVG);
+    expect(l.image('1f8e2c4a-1b2c-4d5e-8f90-123456789abc.png')).toBeNull();
+  });
+
+  it('removing an idea deletes its pictures and leaves a link\'s target alone', () => {
+    const l = log();
+    const id = held(l, PNG);
+    l.add(`x [pictures: ${id}]`, at);
+    l.add('y', at);
+    expect(l.remove(1)).toHaveProperty('images');
+    expect(existsSync(join(l.imagesDir, `${id}.png`))).toBe(false);
+    const target = join(dirname(l.path), 'keep.png');
+    writeFileSync(target, PNG);
+    mkdirSync(l.imagesDir, { recursive: true });
+    const linked = '2f8e2c4a-1b2c-4d5e-8f90-123456789abc.png';
+    symlinkSync(target, join(l.imagesDir, linked));
+    writeFileSync(l.path, `${JSON.stringify({ at: at.toISOString(), text: 'z', images: [linked] })}\n`);
+    l.remove(1);
+    expect(existsSync(target)).toBe(true);
+  });
+
+  it('the list counts pictures and says where they are', () => {
+    const text = feedbackListText([{ at: '2026-11-14T08:00:00.000Z', text: 'a', images: ['2f8e2c4a-1b2c-4d5e-8f90-123456789abc.png', '3f8e2c4a-1b2c-4d5e-8f90-123456789abc.png'] }], '/c/feedback.jsonl');
+    expect(text).toContain('1. 2026-11-14  a  (2 pictures)');
+    expect(text).toContain('Pictures are in /c/feedback-images');
+  });
+
+  it('saves pictures through the chat\'s /feedback, never calling the model or logging words', async () => {
+    const r = rig();
+    const id = held(r.feedback, PNG);
+    await r.send(`/feedback Idea: show this [pictures: ${id}]`);
+    expect(r.notices().at(-1)).toContain('with its picture');
+    expect(r.feedback.list()[0]?.images).toEqual([`${id}.png`]);
+    expect(r.requests).toHaveLength(0);
+    expect(r.audit()).toContain('"pictures":1');
+    expect(r.audit()).not.toContain(id);
+  });
+});
+
+describe('/feedback-image and /feedback-list', () => {
+  let app: FastifyInstance | null = null;
+  afterEach(async () => {
+    await app?.close();
+    app = null;
+  });
+
+  it('take pictures from the chat page only, and serve the list and pictures to it only', async () => {
+    const r = rig();
+    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    app = await createServer(r.shell, { port, feedback: r.feedback });
+    await app.listen({ host: '127.0.0.1', port });
+    const base = `http://127.0.0.1:${port}`;
+    const post = (body: Uint8Array, headers: Record<string, string> = { origin: base, 'sec-fetch-site': 'same-origin' }) =>
+      fetch(`${base}/feedback-image`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', ...headers }, body });
+    expect((await post(PNG, { origin: 'http://evil.test' })).status).toBe(403);
+    expect((await post(PNG, { origin: base, 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await post(SVG)).status).toBe(422);
+    const ok = await post(PNG);
+    expect(ok.status).toBe(200);
+    const { id } = (await ok.json()) as { id: string };
+    // Posting alone saves nothing.
+    expect(r.feedback.list()).toEqual([]);
+    await r.send(`/feedback Problem: see this [pictures: ${id}]`);
+
+    const get = (path: string, site = 'same-origin') => fetch(`${base}${path}`, { headers: { 'sec-fetch-site': site } });
+    const list = await get('/feedback-list');
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ ideas: [{ n: 1, at: '2026-11-15T09:30:00.000Z', text: 'Problem: see this', images: [`${id}.png`] }] });
+    expect((await get('/feedback-list', 'cross-site')).status).toBe(403);
+    const pic = await get(`/feedback-image/${id}.png`);
+    expect(pic.status).toBe(200);
+    expect(pic.headers.get('content-type')).toBe('image/png');
+    expect(pic.headers.get('x-content-type-options')).toBe('nosniff');
+    expect((await get(`/feedback-image/${id}.png`, 'cross-site')).status).toBe(403);
+    for (const bad of [`/feedback-image/${id}.jpg`, '/feedback-image/..%2Ffeedback.jsonl', '/feedback-image/x.png']) expect((await get(bad)).status).toBe(404);
+  });
+
+  it('answer 404 when feedback is off', async () => {
+    const r = rig();
+    const port = 20_000 + Math.floor(Math.random() * 20_000);
+    app = await createServer(r.shell, { port });
+    await app.listen({ host: '127.0.0.1', port });
+    const base = `http://127.0.0.1:${port}`;
+    expect((await fetch(`${base}/feedback-image`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', origin: base }, body: PNG })).status).toBe(404);
+    expect((await fetch(`${base}/feedback-list`)).status).toBe(404);
   });
 });

@@ -81,6 +81,11 @@ async function mockModel(req: IncomingMessage, res: ServerResponse): Promise<voi
     chunk(res, { choices: [{ delta: {}, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 400, completion_tokens: 10, cost: 0.0003 } });
     res.end('data: [DONE]\n\n');
   };
+  // A reply long enough to be worth saving to the knowledge base (short ones have no Save).
+  if (last.role === 'user' && /^how do I take screenshots\??$/i.test(lastUser)) {
+    chunk(res, { choices: [{ delta: { content: 'On Omarchy:\n\n- Print picks a region and copies it.\n- Shift+Print takes the whole screen.\n\nPictures are saved in ~/Pictures.' } }] });
+    return void finish(0.0002);
+  }
   if (last.role === 'user' && /^what'?s on tomorrow\??$/i.test(lastUser)) return toolCall('calendar_list', { from: calDay(1) });
   if (last.role === 'user' && /^move my standup to 11$/i.test(lastUser)) return toolCall('calendar_update_event', { id: 'standup1', start: `${calDay(1)}T11:00` });
   if (last.role === 'user' && /^cancel my lunch$/i.test(lastUser)) return toolCall('calendar_cancel_event', { id: 'lunch1' });
@@ -1177,8 +1182,14 @@ async function main(): Promise<void> {
     check('/knowledge update writes and shows the knowledge base', await waitFor(async () => existsSync(knowledgeFile) && (await page.locator('[data-kind="notice"]').last().innerText()).includes('# About John'), 10_000));
     check('the knowledge base has its sections and the user\'s own', existsSync(knowledgeFile) && /## Upcoming[^]*## Recent activity[^]*## My notes/.test(readFileSync(knowledgeFile, 'utf8')));
     // K4: Save to knowledge base on a reply files it as a wiki page, once, and says so.
+    check('a short reply has no Save to knowledge base', (await page.locator('[data-kind="assistant"]').last().getByTestId('knowledge-save').count()) === 0);
+    const replies = await page.locator('[data-kind="assistant"]').count();
+    await input.fill('how do I take screenshots?');
+    await input.press('Enter');
+    await waitFor(async () => (await page.locator('[data-kind="assistant"]:not([data-streaming])').count()) > replies);
     const save = page.locator('[data-kind="assistant"]').last().getByTestId('knowledge-save');
-    check('replies have Save to knowledge base', await waitFor(async () => (await save.count()) === 1));
+    check('longer replies have Save to knowledge base', await waitFor(async () => (await save.count()) === 1));
+    await page.locator('[data-kind="assistant"]').last().hover();
     await save.click();
     const savedDir = join(tmp, 'config', 'aios', 'knowledge', 'saved');
     check('Save files the reply as a saved answer page', await waitFor(async () => existsSync(savedDir) && readdirSync(savedDir).length === 1 && (await page.locator('[data-kind="assistant"]').last().getByTestId('knowledge-saved').count()) === 1));

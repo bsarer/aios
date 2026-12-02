@@ -48,3 +48,13 @@ describe('passing notes', () => {
     expect(noteMillis('x'.repeat(1000))).toBe(12_000);
   });
 });
+
+describe('Save to knowledge base', () => {
+  it('sits under replies worth keeping, not greetings or one-liners', async () => {
+    const { worthSaving } = await import('../src/save');
+    expect(worthSaving('Evening, Baris. What can I do for you?')).toBe(false);
+    expect(worthSaving('   ')).toBe(false);
+    expect(worthSaving('Steps:\n1. Press Print')).toBe(true);
+    expect(worthSaving('x'.repeat(160))).toBe(true);
+  });
+});

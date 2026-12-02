@@ -140,6 +140,11 @@ export class ToolRegistry {
     return toolSpecs(offered.map((t) => t.def));
   }
 
+  /** MCP1: a connected app stopped offering a tool, so it is offered no more. */
+  unregister(name: string): void {
+    this.tools.delete(name);
+  }
+
   has(name: string): boolean {
     return this.tools.has(name);
   }

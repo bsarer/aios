@@ -352,6 +352,41 @@ export const MusicConfig = z.strictObject({
 });
 export type MusicConfig = z.infer<typeof MusicConfig>;
 
+/** MCP1: an app's id in config: a short lowercase word, the prefix of its tools' names (mcp_<id>_…). */
+export const MCP_APP_ID = /^[a-z][a-z0-9]{0,15}$/;
+/** MCP1: the name of a tool as the app calls it, as listed under `read`. */
+export const MCP_TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * MCP1: one online app Astra connects to through MCP, by its web address only (Streamable HTTP
+ * over https; nothing is run on this computer). Only the tools named in `read` are offered to
+ * the chat, as read tier, and everything they return counts like email.
+ */
+export const McpAppConfig = z.strictObject({
+  id: z.string().regex(MCP_APP_ID, 'a short lowercase word such as notion'),
+  /** Shown to the user and to the model, e.g. "Notion". */
+  name: z.string().min(1).max(40).regex(/^[\p{L}\p{N}][\p{L}\p{N} .&'+-]*$/u, 'letters, digits, spaces and . & \' + -'),
+  url: z.url({ protocol: /^https$/ }).max(500),
+  /** The app's tools that only read, by the app's own names. Nothing else is offered. */
+  read: z.array(z.string().regex(MCP_TOOL_NAME, 'a tool name such as search')).max(40).default([]),
+});
+export type McpAppConfig = z.infer<typeof McpAppConfig>;
+
+export const McpConfig = z.strictObject({
+  enabled: z.boolean().default(true),
+  apps: z
+    .array(McpAppConfig)
+    .max(20)
+    .refine((a) => new Set(a.map((x) => x.id)).size === a.length, 'each app needs its own id')
+    .default([]),
+  /** How long one call to an app may take. */
+  timeoutSeconds: z.int().min(2).max(60).default(20),
+  /** The most of one answer that is read, in bytes, and the most of its text the model gets. */
+  maxBytes: z.int().min(10_000).max(10_000_000).default(2_000_000),
+  maxChars: z.int().min(1000).max(60_000).default(12_000),
+});
+export type McpConfig = z.infer<typeof McpConfig>;
+
 /** A phone number in international form, as Signal names an account: + and 7 to 15 digits. */
 export const SIGNAL_NUMBER = /^\+[1-9]\d{6,14}$/;
 
@@ -631,6 +666,8 @@ export const AiosConfig = z.strictObject({
   knowledge: KnowledgeConfig.prefault({}),
   /** P1: the assistant's name and tone. */
   personality: PersonalityConfig.prefault({}),
+  /** MCP1: online apps connected through MCP, reading only. */
+  mcp: McpConfig.prefault({}),
   /** S4: building apps with Claude Code. */
   builder: z
     .strictObject({

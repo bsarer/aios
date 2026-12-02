@@ -788,7 +788,7 @@ async function main(): Promise<void> {
         audit.append({ kind: 'mail', event: 'error', detail });
         shell.agent.notice('warning', `I can't reach your mailbox: ${detail}. I'll keep retrying.`);
       }
-      if (status === 'connected' && mailProblem) shell.agent.notice('info', 'Connected to your mailbox again.');
+      if (status === 'connected' && mailProblem) shell.agent.notice('note', 'Connected to your mailbox again.');
       mailProblem = status === 'error' ? (detail ?? 'error') : status === 'connected' ? '' : mailProblem;
     },
   });

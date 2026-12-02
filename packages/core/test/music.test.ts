@@ -197,7 +197,8 @@ describe('/music in the chat (MU1)', () => {
       music: { now: async () => describeNowPlaying(await player.nowPlaying()) },
     });
     shell.subscribe((e) => events.push(e));
-    const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : []));
+    // Kept notices and passing notes (Agent.notice 'note') alike: both are lines code wrote for the user.
+  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : e.type === 'note' ? [e.text] : []));
     return { send: (text: string) => shell.handle({ type: 'send', text }), notices, calls, log, modelCalls: () => modelCalls };
   }
 

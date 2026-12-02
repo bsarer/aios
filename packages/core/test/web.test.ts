@@ -295,12 +295,15 @@ describe('/web (T8)', () => {
       readBattery: async () => null,
       readWifi: async () => null,
     });
+    const notes: string[] = [];
+    shell.subscribe((e) => void (e.type === 'note' && notes.push(e.text)));
     await shell.handle({ type: 'send', text: '/web github.com' });
     expect(opened).toEqual(['https://github.com/']);
-    expect(store.recentItems().at(-1)).toMatchObject({ kind: 'notice', text: 'github.com is open in Chromium.' });
+    // Passing notes above the message box; a refusal stays in the chat.
+    expect(notes.at(-1)).toBe('github.com is open in Chromium.');
     await shell.handle({ type: 'send', text: '/web cheap flights to Ankara' });
     expect(opened.at(-1)).toBe('https://www.google.com/search?q=cheap%20flights%20to%20Ankara');
-    expect(store.recentItems().at(-1)).toMatchObject({ kind: 'notice', text: 'A web search is open in Chromium (www.google.com).' });
+    expect(notes.at(-1)).toBe('A web search is open in Chromium (www.google.com).');
     await shell.handle({ type: 'send', text: '/web javascript:alert(1)' });
     expect(store.recentItems().at(-1)).toMatchObject({ kind: 'notice', text: 'only http:// and https:// links can be opened.' });
     expect(opened).toHaveLength(2);

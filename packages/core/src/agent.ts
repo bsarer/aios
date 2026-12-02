@@ -142,6 +142,9 @@ export interface AgentOptions {
   newId?: () => string;
 }
 
+/** 'note' passes (see Agent.notice); 'info', 'warning' and 'error' stay in the chat. */
+export type NoticeLevel = 'note' | 'info' | 'warning' | 'error';
+
 export class Agent {
   private readonly clock: () => Date;
   private readonly newId: () => string;
@@ -162,7 +165,13 @@ export class Agent {
     this.o.emit({ type: 'patch', id: item.id, item });
   }
 
-  notice(level: 'info' | 'warning' | 'error', text: string): void {
+  /**
+   * A line written by code. 'note' is a passing acknowledgement ("Settings opened", "Stopped."):
+   * it goes to open screens only, for a few seconds above the message box, and is never stored,
+   * so repeats can't pile up in the chat. The other levels are kept in the chat.
+   */
+  notice(level: NoticeLevel, text: string): void {
+    if (level === 'note') return void this.o.emit({ type: 'note', text: text.slice(0, 1000) });
     this.post({ kind: 'notice', id: this.newId(), level, text, at: this.clock().getTime() });
   }
 
@@ -217,7 +226,7 @@ export class Agent {
         // Keep what was shown so the next turn's context matches the screen.
         if (reply) store.saveTurn({ role: 'assistant', content: reply }, at());
         if (!stopped) this.notice('error', err instanceof ModelError ? err.userMessage : 'Something went wrong talking to the model.');
-        else if (!item) this.notice('info', 'Stopped.');
+        else if (!item) this.notice('note', 'Stopped.');
         return;
       }
 
@@ -236,7 +245,7 @@ export class Agent {
         this.patch({ ...toolItem, state: outcome.ok ? 'done' : 'failed' });
         store.saveTurn({ role: 'tool', toolCallId: call.id, name: call.name, content: outcome.content }, at());
         if (signal.aborted) {
-          this.notice('info', 'Stopped.');
+          this.notice('note', 'Stopped.');
           return;
         }
       }

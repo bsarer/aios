@@ -269,7 +269,7 @@ function pipelineSetup(over: { quietHours?: { start: string; end: string }; maxP
     state,
     model,
     post: (i) => posted.push(i),
-    notice: (level, text) => posted.push({ kind: 'notice', id: String(posted.length), level, text, at: now }),
+    notice: (level, text) => posted.push({ kind: 'notice', id: String(posted.length), level: level === 'note' ? 'info' : level, text, at: now }),
     isPaused: () => paused,
     timeZone: 'Europe/Istanbul',
     batchWindowMs: 20,

@@ -62,7 +62,8 @@ function rig(o: { sources?: WidgetSources; script?: { toolCalls?: ToolCall[]; te
   });
   shell.subscribe((e) => events.push(e));
   const latest = (): Widgets => (events.filter((e) => e.type === 'widgets').at(-1) as Extract<ServerEvent, { type: 'widgets' }>).widgets;
-  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : []));
+  // Kept notices and passing notes (Agent.notice 'note') alike: both are lines code wrote for the user.
+  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : e.type === 'note' ? [e.text] : []));
   return {
     shell,
     board,

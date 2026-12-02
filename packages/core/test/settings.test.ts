@@ -51,8 +51,9 @@ function rig(open: () => Promise<void>) {
       return r;
     },
   };
+  const store = new Store(':memory:');
   const shell = new Shell({
-    store: new Store(':memory:'),
+    store,
     model,
     tools: new ToolRegistry(audit),
     audit,
@@ -65,8 +66,9 @@ function rig(open: () => Promise<void>) {
     settings: { open },
   });
   shell.subscribe((e) => events.push(e));
-  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : []));
-  return { shell, notices, requests, audit: () => readFileSync(auditPath, 'utf8') };
+  // Kept notices and passing notes (Agent.notice 'note') alike: both are lines code wrote for the user.
+  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : e.type === 'note' ? [e.text] : []));
+  return { shell, store, events, notices, requests, audit: () => readFileSync(auditPath, 'utf8') };
 }
 
 describe('the Settings gear in the chat', () => {
@@ -81,6 +83,14 @@ describe('the Settings gear in the chat', () => {
     expect(r.requests).toHaveLength(0);
     expect(r.audit()).toContain('"kind":"settings","event":"open","via":"click"');
     expect(r.audit()).toContain('"via":"command"');
+  });
+
+  it('says so in a passing note, so clicking the gear again never stacks copies in the chat', async () => {
+    const r = rig(async () => {});
+    for (let i = 0; i < 3; i++) await r.shell.handle({ type: 'settings_open' });
+    expect(r.events.filter((e) => e.type === 'note')).toHaveLength(3);
+    expect(r.events.some((e) => e.type === 'item')).toBe(false);
+    expect(r.store.recentItems()).toEqual([]);
   });
 
   it('works while paused, since it is the user\'s own click', async () => {

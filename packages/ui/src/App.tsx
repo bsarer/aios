@@ -4,6 +4,8 @@ import { FeedbackButton } from './components/FeedbackButton';
 import { MailRail, useInbox } from './components/MailRail';
 import { FocusLine } from './components/FocusLine';
 import { NowPlayingLine } from './components/NowPlayingLine';
+import { PassingNote } from './components/PassingNote';
+import { dropRepeatedNotices } from './notices';
 import { PhotoFrames } from './components/PhotoFrames';
 import { useSignals } from './components/SignalPanel';
 import { Message, type MessageActions } from './components/Message';
@@ -103,7 +105,8 @@ export function App() {
   // After Clear, mail notifications from before it stay for the inbox but leave the chat.
   const shown = useMemo(() => {
     const cleared = state.clearedAt;
-    return cleared === null ? state.items : state.items.filter((i) => i.kind !== 'notification' || i.at > cleared);
+    // The same notice twice in a row shows once (notices.ts).
+    return dropRepeatedNotices(cleared === null ? state.items : state.items.filter((i) => i.kind !== 'notification' || i.at > cleared));
   }, [state.items, state.clearedAt]);
   // Before the first message of the session, the greeting sits mid-screen with a few starters.
   const fresh = !shown.some((i) => i.kind === 'user');
@@ -167,6 +170,8 @@ export function App() {
       {/* MU2: the song playing now, quietly above the message box. */}
       <FocusLine focus={state.focus} disabled={conn !== 'open'} onFocus={(change) => send({ type: 'focus_set', ...change })} />
       <NowPlayingLine nowPlaying={state.nowPlaying} />
+      {/* Passing notes: short confirmations from code, never kept in the chat. */}
+      <PassingNote note={state.note} />
       <Composer tight={(state.widgets?.pinned.length ?? 0) > 0} working={working} disabled={conn !== 'open'} onSend={(text) => send({ type: 'send', text })} onStop={() => send({ type: 'stop' })} voiceMaxSeconds={state.status?.voice?.maxSeconds ?? null} earlier={earlier} />
       {/* W1: pinned system features along the bottom of the screen. */}
       <MailRail inbox={inbox} disabled={conn !== 'open'} onSend={actions.onSend} onIgnoreMail={actions.onIgnoreMail} onMailAction={(mailId, action) => send({ type: 'mail_action_propose', mailId, action })} signals={signals} />

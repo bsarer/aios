@@ -245,7 +245,7 @@ export class Shell {
    */
   private clearChat(via: 'click' | 'command'): void {
     if (this.running) {
-      this.agent.notice('info', 'Still working on the last request. Press Esc to stop it, then Clear.');
+      this.agent.notice('note', 'Still working on the last request. Press Esc to stop it, then Clear.');
       return;
     }
     this.o.store.clearChat(this.clock().getTime());
@@ -379,11 +379,11 @@ export class Shell {
     const cmd = parseCommand(msg.text);
     if (cmd) return this.command(cmd);
     if (this.paused) {
-      this.agent.notice('info', 'I am paused. Type /resume to continue.');
+      this.agent.notice('note', 'I am paused. Type /resume to continue.');
       return;
     }
     if (this.running) {
-      this.agent.notice('info', 'Still working on the last request. Press Esc to stop it.');
+      this.agent.notice('note', 'Still working on the last request. Press Esc to stop it.');
       return;
     }
     this.briefIfDue();
@@ -408,8 +408,8 @@ export class Shell {
    * run is unattended: nothing changes this computer without a click (ToolRegistry.execute).
    */
   async runRoutine(routine: Routine, trigger: 'phrase' | 'run' | 'schedule', typed?: string): Promise<void> {
-    if (this.paused) return void this.agent.notice('info', 'I am paused. Type /resume to continue.');
-    if (this.running) return void this.agent.notice('info', 'Still working on the last request. Press Esc to stop it.');
+    if (this.paused) return void this.agent.notice('note', 'I am paused. Type /resume to continue.');
+    if (this.running) return void this.agent.notice('note', 'Still working on the last request. Press Esc to stop it.');
     const unattended = trigger === 'schedule';
     const when = routine.schedule ? scheduleText(routine.schedule) : '';
     this.o.audit.append({ kind: 'routine', event: 'run', routine: routine.slug, trigger, chars: routine.body.length });
@@ -554,11 +554,11 @@ export class Shell {
     try {
       if (msg.action === 'trash') {
         const { item } = await actions.proposeTrash([msg.mailId], []);
-        if (!item) this.agent.notice('info', 'That email is no longer in your mailbox.');
+        if (!item) this.agent.notice('note', 'That email is no longer in your mailbox.');
         return;
       }
       const r = await actions.proposeUnsubscribe(msg.mailId, []);
-      if (r.kind === 'missing') this.agent.notice('info', 'That email is no longer in your mailbox.');
+      if (r.kind === 'missing') this.agent.notice('note', 'That email is no longer in your mailbox.');
       if (r.kind === 'none') this.agent.notice('info', `The email from ${r.from} has no unsubscribe link, so I can't unsubscribe from it. You can move it to Trash instead.`);
     } catch (err) {
       this.agent.notice('warning', `I couldn't check that email: ${(err as Error).message}.`);
@@ -636,7 +636,7 @@ export class Shell {
       if (r.removed) {
         memory.reindex();
         this.o.audit.append({ kind: 'memory', decision: 'forget' });
-        return say(`Forgotten: ${r.removed}`);
+        return this.agent.notice('note', `Forgotten: ${r.removed}`);
       }
       if (r.candidates.length) return say(`Several facts match. Type more of the one you mean:\n${r.candidates.map((c) => `- ${c}`).join('\n')}`);
       return say(`I have no fact matching "${cmd.text.trim()}". Your profile is edited by hand: ${f.profilePath}`);
@@ -696,12 +696,12 @@ export class Shell {
   }
 
   private async openSettings(via: 'click' | 'command'): Promise<void> {
-    const say = (level: 'info' | 'warning', text: string) => this.agent.notice(level, text);
+    const say = (level: 'note' | 'info' | 'warning', text: string) => this.agent.notice(level, text);
     if (!this.o.settings) return say('info', 'Run `astra settings` in a terminal to change your settings.');
     try {
       await this.o.settings.open();
       this.o.audit.append({ kind: 'settings', event: 'open', via });
-      say('info', 'Settings opened in their own window. When you press Finish there, Astra restarts with the new settings and this chat reconnects by itself. /tone, /pin and /wallpaper change tone, tiles and wallpaper right here.');
+      say('note', 'Settings opened in their own window. Press Finish there and this chat reconnects by itself.');
     } catch (err) {
       this.o.audit.append({ kind: 'settings', event: 'failed', via });
       say('warning', `Couldn’t open settings: ${(err as Error).message}`);
@@ -762,7 +762,7 @@ export class Shell {
    * /wallpaper: the user's own typing, the only way the chat changes the wallpaper (Settings is
    * the other). There is no tool for it. The audit log keeps what changed, never the path.
    */
-  private wallpaperCommand(text: string, say: (t: string) => void): void {
+  private wallpaperCommand(text: string, say: (t: string) => void, pass: (t: string) => void): void {
     const w = this.o.wallpaper;
     if (!w) return say('The wallpaper is off here.');
     const word = text.toLowerCase();
@@ -775,7 +775,7 @@ export class Shell {
     const changed = (event: string, line: string, next = w.current()) => {
       this.o.audit.append({ kind: 'wallpaper', event, via: 'command' });
       this.broadcast({ type: 'wallpaper', wallpaper: next });
-      say(line);
+      pass(line);
     };
     if (/^(off|none|remove|clear|reset)$/.test(word)) {
       if (!w.remove()) return say('There is no wallpaper to take away.');
@@ -806,18 +806,21 @@ export class Shell {
 
   private async command(cmd: NonNullable<ReturnType<typeof parseCommand>>): Promise<void> {
     this.o.audit.append({ kind: 'command', command: cmd.name });
+    // `say` answers what the user asked to read and stays in the chat; `pass` only confirms that
+    // something happened and shows for a few seconds above the message box (Agent.notice 'note').
     const say = (text: string) => this.agent.notice('info', text);
+    const pass = (text: string) => this.agent.notice('note', text);
     switch (cmd.name) {
       case 'help':
         return say(HELP_TEXT);
       case 'pause':
         this.o.store.setSetting('paused', '1');
         this.running?.abort();
-        say(this.warm("Taking a breather. I won't call the model or any tools until you type /resume.", 'Paused. I will not call the model or any tools until you type /resume.'));
+        pass(this.warm("Taking a breather. I won't call the model or any tools until you type /resume.", 'Paused. I will not call the model or any tools until you type /resume.'));
         return this.pushStatus();
       case 'resume':
         this.o.store.setSetting('paused', '0');
-        say(this.warm("I'm back.", 'Resumed.'));
+        pass(this.warm("I'm back.", 'Resumed.'));
         this.o.onResume?.();
         return this.pushStatus();
       case 'cost': {
@@ -834,7 +837,7 @@ export class Shell {
         const idx = this.o.fileIndex;
         if (!idx) return say('File search is off. Turn it on with index = true under [files] in your config.');
         void idx.reindex();
-        return say(`Reading your files again in the background. ${indexStatusText(idx.status())}`);
+        return pass(`Reading your files again in the background. ${indexStatusText(idx.status())}`);
       }
       case 'checkup': {
         if (!this.o.resources && !this.o.cleanup) return say('The system assistant is off. Turn it on with enabled = true under [assistant] in your config.');
@@ -871,7 +874,7 @@ export class Shell {
         );
         // Refusals (not a video, a bad link) come back as text starting with "Error:".
         if (!r.ok || r.content.startsWith('Error:')) return say(r.content.replace(/^Error: /, ''));
-        return say('path' in picked.args ? `Playing ${picked.args.path.split('/').pop()} in mpv.` : 'Playing the link in mpv. It can take a few seconds to load.');
+        return pass('path' in picked.args ? `Playing ${picked.args.path.split('/').pop()} in mpv.` : 'Playing the link in mpv. It can take a few seconds to load.');
       }
       case 'music': {
         if (!this.o.music || !this.o.tools.has('music_control')) return say('Music is off. Turn it on with enabled = true under [music] in your config.');
@@ -886,7 +889,7 @@ export class Shell {
           { signal: AbortSignal.timeout(10_000), untrustedInContext: false, userText: `/music ${cmd.text}` },
         );
         if (!r.ok || r.content.startsWith('Error:')) return say(r.content.replace(/^Error: /, ''));
-        return say(r.content.replace(/ Say it in one short line\.$/, ''));
+        return pass(r.content.replace(/ Say it in one short line\.$/, ''));
       }
       case 'signal': {
         if (!this.o.signal) return say('Signal is off. Link your phone in the Signal step of astra settings.');
@@ -903,7 +906,7 @@ export class Shell {
           { signal: AbortSignal.timeout(30_000), untrustedInContext: false, userText: `/web ${cmd.text}` },
         );
         if (!r.ok || r.content.startsWith('Error:')) return say(r.content.replace(/^Error: /, ''));
-        return say(r.content.replace(/ You can't see the page\. Say it in one short line\.$/, '.').replace(/\.\.$/, '.'));
+        return pass(r.content.replace(/ You can't see the page\. Say it in one short line\.$/, '.').replace(/\.\.$/, '.'));
       }
       case 'todos': {
         if (!this.o.todos?.listCard) return say('To-dos are off. Turn them on with enabled = true under [todos] in your config.');
@@ -936,7 +939,7 @@ export class Shell {
         }
         const widget = widgetByName(cmd.text);
         if (!widget) return say(`I can pin ${all.join(', ')}. For example /${cmd.name} todos.`);
-        return say(w.setPinned(widget, cmd.name === 'pin', 'command'));
+        return pass(w.setPinned(widget, cmd.name === 'pin', 'command'));
       }
       case 'knowledge': {
         const k = this.o.knowledge;
@@ -950,7 +953,7 @@ export class Shell {
         }
         if (!cmd.update) return say(k.view());
         if (this.paused) return say('I am paused, so the knowledge base waits. Type /resume to continue.');
-        say('Updating your knowledge base. This can take a few minutes.');
+        pass('Updating your knowledge base. This can take a few minutes.');
         const r = await k.run();
         if (!r) return say('An update is already running; type /knowledge in a minute to see it.');
         if (r.error) say(`I couldn't reach the model this time (${r.error}), so I'll carry on at the next update. What was read so far is in the file.`);
@@ -963,10 +966,10 @@ export class Shell {
         if (!cmd.text.trim()) return say(`My tone is ${p.tone()}. You can pick:\n${list}\nFor example /tone playful.`);
         const tone = toneByName(cmd.text);
         if (!tone) return say(`I know these tones:\n${list}\nFor example /tone playful.`);
-        return say(p.setTone(tone));
+        return pass(p.setTone(tone));
       }
       case 'wallpaper':
-        return this.wallpaperCommand(cmd.text, say);
+        return this.wallpaperCommand(cmd.text, say, pass);
       case 'focus':
         return say(this.o.focus ? this.o.focus.command(cmd.text) : 'Focus sounds are off here.');
       case 'settings':
@@ -984,7 +987,7 @@ export class Shell {
         const r = f.add(cmd.text, this.clock());
         if ('error' in r) return say(r.error);
         this.o.audit.append({ kind: 'feedback', event: 'add', chars: r.text.length });
-        return say(this.warm(`Thanks, saved idea #${f.list().length}. /feedback list shows them all.`, `Saved as idea #${f.list().length}. /feedback list shows them all.`));
+        return pass(this.warm(`Thanks, saved idea #${f.list().length}. /feedback list shows them all.`, `Saved as idea #${f.list().length}. /feedback list shows them all.`));
       }
       case 'feedback_remove': {
         const f = this.o.feedback;
@@ -994,7 +997,7 @@ export class Shell {
         this.o.audit.append({ kind: 'feedback', event: 'remove', chars: r.text.length });
         // The idea is the user's own words, shown back as plain text.
         const short = r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text;
-        return say(`Removed idea #${cmd.n}: ${short.replace(/\s+/g, ' ')}. The ones after it moved up by one.`);
+        return pass(`Removed idea #${cmd.n}: ${short.replace(/\s+/g, ' ')}. The ones after it moved up by one.`);
       }
       case 'unknown':
         return say(`I don't know ${cmd.raw.split(/\s/)[0]}. Type /help for the list.`);

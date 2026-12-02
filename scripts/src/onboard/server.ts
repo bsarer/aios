@@ -104,7 +104,7 @@ export async function startSetupServer(deps: SetupDeps, opts: { token?: string; 
         wallpaper: deps.wallpaper
           ? { available: true, current: wallpaper ? { ...wallpaper, sample: deps.wallpaper.currentSample() } : null, samples: deps.wallpaper.samples().map((x) => ({ id: x.id, label: x.label })) }
           : { available: false, current: null, samples: [] },
-        presets: Object.entries(deps.presets).map(([id, p]) => ({ id, label: p.label, blurb: p.blurb, keyUrl: p.keyUrl, defaultModel: p.defaultModel ?? '' })),
+        presets: Object.entries(deps.presets).map(([id, p]) => ({ id, label: p.label, blurb: p.blurb, keyUrl: p.keyUrl, defaultModel: p.defaultModel ?? '', pictureModel: p.pictureModel ?? '', pictureCostPer1000: p.pictureCostPer1000 ?? null })),
         ...look,
       };
     },

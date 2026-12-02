@@ -6,8 +6,8 @@
  * in <untrusted source="document">. Its answer is stored, never acted on, and is shown again
  * only inside a wrapper, because it was written from a file that can come from anyone.
  *
- * Pictures (PNG and JPEG) are described the same way by the local vision model only
- * ([models.local] visionModel), so a photo never leaves this computer.
+ * Pictures (PNG and JPEG) are described the same way, by the cloud photo model or the local
+ * vision model ([files] pictures).
  */
 import type { ModelRole } from '@aios/shared';
 import { z } from 'zod';
@@ -61,14 +61,15 @@ export function summaryRequest(file: SummaryInput, role: ModelRole = 'triage'): 
 }
 
 /**
- * A picture's description request: always the local model (its visionModel), so a photo never
- * leaves this computer; model.ts refuses a picture for any other role too. The name and facts are
- * wrapped like a file's; the picture goes alongside, and the answer is cleaned like any summary.
+ * A picture's description request: on the local model (its visionModel) or, when the user chose
+ * cloud descriptions, the triage role of the photo client (model.ts refuses a picture for a cloud
+ * role on any other client). The name and facts are wrapped like a file's; the picture goes
+ * alongside, and the answer is cleaned like any summary.
  */
-export function pictureRequest(file: Omit<SummaryInput, 'excerpt'>, image: ImageInput): ModelRequest {
+export function pictureRequest(file: Omit<SummaryInput, 'excerpt'>, image: ImageInput, role: 'local' | 'triage' = 'local'): ModelRequest {
   const body = `File: ${file.display}\n${factsText(file.kind, file.facts)}`;
   return {
-    role: 'local',
+    role,
     messages: [
       { role: 'system', content: PICTURE_SUMMARY_SYSTEM_PROMPT },
       { role: 'user', content: `Describe the attached picture.\n\n${wrapUntrusted('document', file.display, sanitize({ text: body }, { maxChars: 1200 }))}`, images: [image] },
@@ -76,8 +77,8 @@ export function pictureRequest(file: Omit<SummaryInput, 'excerpt'>, image: Image
   };
 }
 
-export async function describePicture(model: SummaryModel, file: Omit<SummaryInput, 'excerpt'>, image: ImageInput): Promise<FileSummary> {
-  const { value } = await model.structured(pictureRequest(file, image), 'file_summary', FileSummary);
+export async function describePicture(model: SummaryModel, file: Omit<SummaryInput, 'excerpt'>, image: ImageInput, role: 'local' | 'triage' = 'local'): Promise<FileSummary> {
+  const { value } = await model.structured(pictureRequest(file, image, role), 'file_summary', FileSummary);
   return cleanSummary(value);
 }
 

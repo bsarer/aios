@@ -355,6 +355,20 @@ async function main(): Promise<void> {
     const emb = config.models.embeddings;
     const embedder: Embedder | undefined =
       emb && config.files.meaning ? { model: emb.model, batchSize: emb.batchSize, embed: (texts, signal) => model.embed(texts, signal) } : undefined;
+    // Photos ([files] pictures): "cloud" sends them to pictureModel on the triage role's connection
+    // and key (only the model swapped, through a client that alone may send pictures to a cloud
+    // role); "local" keeps them on this computer with [models.local] visionModel; "off" or a
+    // missing model describes none.
+    const pictureDescriber = () => {
+      const f = config.files;
+      if (f.pictures === 'cloud' && f.pictureModel) {
+        const describer = new ModelClient({ ...modelOptions, pictures: 'cloud', models: { ...config.models, triage: { ...config.models.triage, model: f.pictureModel } } });
+        return { describer, model: f.pictureModel, role: 'triage' as const, perDay: f.picturesPerDay };
+      }
+      const vision = config.models.local?.visionModel;
+      if (f.pictures === 'local' && vision) return { describer: model, model: vision, role: 'local' as const, perDay: f.picturesPerDay };
+      return undefined;
+    };
     if (catalog) {
       fileIndexer = new FileIndexer({
         roots: fileRoots,
@@ -363,8 +377,7 @@ async function main(): Promise<void> {
         embedder,
         model: config.files.summaries ? model : undefined,
         summaryRole: roleFor(config, 'fileSummaries', 'triage'),
-        // Pictures: only the local vision model, so photos stay on this computer.
-        pictures: config.files.pictures && config.models.local?.visionModel ? { describer: model, model: config.models.local.visionModel } : undefined,
+        pictures: pictureDescriber(),
         store,
         audit,
         timeZone: config.user.timezone,

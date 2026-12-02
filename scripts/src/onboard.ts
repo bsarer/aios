@@ -107,15 +107,19 @@ async function runWindow(keyring: Keyring): Promise<void> {
     readConfig: () => readConfig(configPath),
     writeConfig: (c) => writeConfig(configPath, c),
     keyring,
-    look: async () => ({
-      name: await accountFirstName(probes),
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      folders: await homeFolders(probes),
-      apps: { ...(await findApps(probes).then((a) => ((signalCli = a.signal), a))), embed: (await ollamaEmbedModels(probes))[0] ?? null, vision: (await ollamaVisionModels(probes))[0] ?? null },
-      addons: ADDON_IDS.map((id) => ({ id, label: catalog[id].label, blurb: catalog[id].blurb, installed: installed(id, catalog[id], onPathIn(), existsSync) })),
-      ollama: await ollamaModels(probes),
-      screens: await screens(probes),
-    }),
+    look: async () => {
+      const vision = (await ollamaVisionModels(probes))[0] ?? null;
+      return {
+        name: await accountFirstName(probes),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        folders: await homeFolders(probes),
+        apps: { ...(await findApps(probes).then((a) => ((signalCli = a.signal), a))), embed: (await ollamaEmbedModels(probes))[0] ?? null, vision },
+        // Photos on this computer is installed once Ollama has a picture model, not just Ollama.
+        addons: ADDON_IDS.map((id) => ({ id, label: catalog[id].label, blurb: catalog[id].blurb, installed: id === 'photos' ? !!vision : installed(id, catalog[id], onPathIn(), existsSync) })),
+        ollama: await ollamaModels(probes),
+        screens: await screens(probes),
+      };
+    },
     mx: (address) => mailHosts(probes, address),
     checkAi: (o) => checkAiKey(o),
     checkMail: (o) => checkMail(o),

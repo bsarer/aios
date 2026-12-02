@@ -27,8 +27,8 @@ export interface ToolCall {
 }
 
 /**
- * A picture for the local vision model ([models.local] visionModel). Only PNG and JPEG, as base64.
- * Requests carrying one go only to the local model: config() refuses them for any other role.
+ * A picture to describe ([files] pictures). Only PNG and JPEG, as base64. Where it may go is the
+ * client's `pictures` option: the local vision model only (the default), or a cloud role too.
  */
 export interface ImageInput {
   mediaType: 'image/png' | 'image/jpeg';
@@ -171,6 +171,12 @@ export interface ModelClientOptions {
    * refuses the call without contacting the provider: pause and the daily cost cap (A7).
    */
   gate?: (role: ModelRole) => 'paused' | 'cost_cap' | null;
+  /**
+   * Where a request carrying a picture may go: 'local' (the default) only to [models.local]
+   * visionModel; 'cloud' also to the cloud roles, for the client main.ts makes when the user
+   * chose cloud photo descriptions ([files] pictures = "cloud").
+   */
+  pictures?: 'local' | 'cloud';
 }
 
 // ── Wire schemas (provider responses are external input) ─────────────────────
@@ -411,8 +417,11 @@ export class ModelClient {
     const cfg = role === 'local' ? this.opts.models.local : this.opts.models[role];
     if (!cfg) throw new ModelError('not_configured', `no [models.${role}] in the config`);
     if (!hasImages(messages)) return cfg;
-    // Pictures stay on this computer: only the local model's vision model ever gets one.
-    if (role !== 'local') throw new ModelError('bad_request', 'pictures are sent only to the local model');
+    // A cloud role gets a picture only from a client made for cloud photo descriptions.
+    if (role !== 'local') {
+      if (this.opts.pictures !== 'cloud') throw new ModelError('bad_request', 'pictures are sent only to the local model');
+      return cfg;
+    }
     const vision = this.opts.models.local?.visionModel;
     if (!vision) throw new ModelError('not_configured', 'no visionModel in [models.local]');
     return { ...cfg, model: vision };
@@ -497,7 +506,7 @@ export function buildBody(cfg: RoleConfig, req: ModelRequest, stream: boolean): 
   const body: Record<string, unknown> = {
     ...cfg.extraBody,
     model: cfg.model,
-    messages: req.messages.map(toWireMessage),
+    messages: req.messages.map((m) => toWireMessage(m, req.role === 'local')),
     max_tokens: cfg.maxTokens,
     ...(cfg.temperature !== undefined ? { temperature: cfg.temperature } : {}),
     stream,
@@ -526,7 +535,7 @@ export function buildBody(cfg: RoleConfig, req: ModelRequest, stream: boolean): 
   return body;
 }
 
-function toWireMessage(m: ChatMessage): Record<string, unknown> {
+function toWireMessage(m: ChatMessage, local: boolean): Record<string, unknown> {
   switch (m.role) {
     case 'assistant':
       return {
@@ -539,10 +548,13 @@ function toWireMessage(m: ChatMessage): Record<string, unknown> {
     case 'tool':
       return { role: 'tool', tool_call_id: m.toolCallId, name: m.name, content: m.content };
     case 'user':
-      // Ollama's /v1 takes a picture as an image_url part holding a base64 data URL as a string
-      // (docs.ollama.com/api/openai-compatibility, checked 2026-12-02).
-      if (m.images?.length)
-        return { role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map((i) => ({ type: 'image_url', image_url: `data:${i.mediaType};base64,${i.base64}` }))] };
+      // A picture is an image_url part holding a base64 data URL: a plain string for Ollama's /v1
+      // (docs.ollama.com/api/openai-compatibility, checked 2026-12-02), the OpenAI chat format's
+      // { url } object for a cloud provider (OpenRouter's chat completions take OpenAI's messages).
+      if (m.images?.length) {
+        const url = (i: ImageInput) => `data:${i.mediaType};base64,${i.base64}`;
+        return { role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map((i) => ({ type: 'image_url', image_url: local ? url(i) : { url: url(i) } }))] };
+      }
       return { role: 'user', content: m.content };
     default:
       return { role: m.role, content: m.content };

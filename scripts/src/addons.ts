@@ -1,5 +1,5 @@
 /**
- * `astra addons [--video] [--music] [--local] [--voice] [--signal]`: installs what Astra's features need,
+ * `astra addons [--video] [--music] [--local] [--photos] [--voice] [--signal]`: installs what Astra's features need,
  * so nobody has to find and install pieces by hand. With no flag it lists each add-on and whether
  * it is installed. The catalog is `scripts/addons.json`: Arch packages (one `sudo pacman -S`
  * for all of them, one password), Ollama's service and models, and whisper.cpp built from its
@@ -23,7 +23,7 @@ import raw from '../addons.json' with { type: 'json' };
 import { Progress, type StepDef, newLogPath } from './progress.js';
 import { noNewPrivileges } from './update.js';
 
-export const ADDON_IDS = ['video', 'music', 'local', 'voice', 'signal'] as const;
+export const ADDON_IDS = ['video', 'music', 'local', 'photos', 'voice', 'signal'] as const;
 export type AddonId = (typeof ADDON_IDS)[number];
 
 const Pkg = z.string().regex(/^[a-z0-9][a-z0-9+._-]{0,80}$/);
@@ -125,9 +125,10 @@ export function plan(ids: AddonId[], c: Catalog, w = whisperPaths(), haveSrc = f
   const steps: Step[] = [];
   const pkgs = [...new Set(chosen.flatMap((id) => c[id].packages))];
   if (pkgs.length) steps.push({ say: `Installing ${pkgs.join(', ')}`, cmd: 'sudo', args: ['pacman', '-S', '--needed', '--noconfirm', ...pkgs] });
+  const started = new Set<string>();
   for (const id of chosen) {
     const a = c[id];
-    if (a.systemService) steps.push({ say: `Starting ${a.systemService.replace(/\.service$/, '')}`, cmd: 'sudo', args: ['systemctl', 'enable', '--now', a.systemService] });
+    if (a.systemService && !started.has(a.systemService) && started.add(a.systemService)) steps.push({ say: `Starting ${a.systemService.replace(/\.service$/, '')}`, cmd: 'sudo', args: ['systemctl', 'enable', '--now', a.systemService] });
     for (const m of a.pull ?? []) steps.push({ say: `Downloading the model ${m}`, cmd: 'ollama', args: ['pull', m] });
     const wh = a.whisper;
     if (wh) {

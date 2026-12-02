@@ -62,8 +62,7 @@ export const LocalModelConfig = ModelRoleConfig.extend({
   structuredOutput: z.enum(['json_schema', 'json_object']).default('json_object'),
   /**
    * A model on the same Ollama that can see pictures (e.g. "qwen3-vl:4b"), used only to describe
-   * the pictures in [files] roots for search. Unset: pictures are not described. Pictures are
-   * only ever sent to this local model (model.ts refuses them for any other role).
+   * the pictures in [files] roots for search when [files] pictures = "local".
    */
   visionModel: z.string().min(1).max(200).optional(),
 });
@@ -262,10 +261,18 @@ export const FilesConfig = z.strictObject({
   /** F3: the least cosine similarity for a match by meaning (0 to 1; it depends on the embedding model). */
   meaningMinScore: z.number().min(0).max(1).default(0.3),
   /**
-   * Describe pictures (PNG and JPEG) for search with [models.local] visionModel, on this computer
-   * only; they count against summariesPerDay. Off, or without a vision model: facts and dates only.
+   * Photo descriptions for search (PNG and JPEG):
+   * - "cloud" (the default): `pictureModel` on the triage role's connection and key, so photos are
+   *   sent to that provider to be described; it counts against the daily cost cap.
+   * - "local": [models.local] visionModel on this computer; photos never leave it.
+   * - "off": pictures keep their facts and dates only.
+   * true and false from before are "cloud" and "off".
    */
-  pictures: z.boolean().default(true),
+  pictures: z.preprocess((v) => (v === true ? 'cloud' : v === false ? 'off' : v), z.enum(['cloud', 'local', 'off'])).default('cloud'),
+  /** The cloud model that describes photos (e.g. "meta/muse-ember" on OpenRouter); filled by setup from the provider preset. */
+  pictureModel: z.string().trim().min(1).max(200).optional(),
+  /** At most this many photo descriptions a day (apart from summariesPerDay); the rest wait for the next day. */
+  picturesPerDay: z.int().min(0).max(10_000).default(200),
 });
 export type FilesConfig = z.infer<typeof FilesConfig>;
 
@@ -605,7 +612,8 @@ export const AiosConfig = z.strictObject({
     fullTextChars: 100_000,
     meaning: true,
     meaningMinScore: 0.3,
-    pictures: true,
+    pictures: 'cloud',
+    picturesPerDay: 200,
   }),
   /** L1: the background system assistant on the local model. */
   assistant: AssistantConfig.prefault({}),

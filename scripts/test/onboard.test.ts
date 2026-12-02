@@ -49,6 +49,29 @@ describe('R2 answers: only what needs the person is asked', () => {
     expect(buildConfig(answers({ local: 'qwen3:4b', ai: { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', key: '' } }), before, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config.models.local?.visionModel).toBe('llava:7b');
   });
 
+  it('describes photos in the cloud by default with the provider’s photo model, and keeps the choice and limit', () => {
+    const first = buildConfig(answers(), null, presets, all, GMAIL).config;
+    expect(first.files).toMatchObject({ pictures: 'cloud', pictureModel: 'meta/muse-ember', picturesPerDay: 200 });
+    const off = buildConfig(answers({ photos: { mode: 'off', perDay: 50 } }), first, presets, all, GMAIL).config;
+    expect(off.files).toMatchObject({ pictures: 'off', picturesPerDay: 50, pictureModel: 'meta/muse-ember' });
+    // Left out (an older window): kept as they were.
+    expect(buildConfig(answers(), off, presets, all, GMAIL).config.files).toMatchObject({ pictures: 'off', picturesPerDay: 50 });
+    // A photo model set by hand stays while the provider does.
+    const own = { ...first, files: { ...first.files, pictureModel: 'google/gemini-4-hydrogen' } };
+    expect(buildConfig(answers(), own, presets, all, GMAIL).config.files.pictureModel).toBe('google/gemini-4-hydrogen');
+    expect(summarize(first, presets)).toMatchObject({ photos: { mode: 'cloud', perDay: 200, model: 'meta/muse-ember', vision: null } });
+  });
+
+  it('describes photos on this computer with Ollama’s picture model, even without a local model for other jobs', () => {
+    const c = buildConfig(answers({ photos: { mode: 'local', perDay: 100 } }), null, presets, { ...all, vision: 'qwen3-vl:4b' }, GMAIL).config;
+    expect(c.files).toMatchObject({ pictures: 'local', picturesPerDay: 100 });
+    expect(c.models.local).toMatchObject({ model: 'qwen3-vl:4b', visionModel: 'qwen3-vl:4b' });
+    // Not downloaded yet: the choice is saved and photos wait for the model.
+    const waiting = buildConfig(answers({ photos: { mode: 'local', perDay: 100 } }), null, presets, all, GMAIL).config;
+    expect(waiting.files.pictures).toBe('local');
+    expect(waiting.models.local).toBeUndefined();
+  });
+
   it('drops the spaces Google shows in an app password, and only for Gmail', () => {
     expect(cleanPassword(APP_PASSWORD, GMAIL)).toBe('abcdefghijklmnop');
     expect(cleanPassword('pass word', null)).toBe('pass word');

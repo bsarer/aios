@@ -7,6 +7,7 @@ Releases are git tags (`v0.1.0`). `./install.sh` installs the newest one; `./ins
 AI OS becomes **Astra**, an app others can install (R1). Your AI OS keeps working as it is: an
 install with only `~/.config/aios` keeps its folders, service, keyring and port 7777.
 
+- **MIT license** (`LICENSE`): Astra is open source; the package installs the license in `/usr/share/licenses/astra`.
 - **Arch package** (`packaging/arch`): installs the program in `/usr/lib/astra` with an `astra` command and a launcher entry; nothing in your home folder changes until `astra setup`.
 - **`astra` command:** `astra` opens the chat; `setup`, `doctor`, `backup`, `restore FILE`, `calendar-login`, `uninstall [--purge]`, `version`.
 - **Own names:** `~/.config/astra`, `~/.local/share/astra`, `astra.service`, keyring service `astra`, and port 7780, so Astra and AI OS can live on one computer (on different accounts).

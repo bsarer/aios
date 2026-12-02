@@ -519,3 +519,7 @@ No new packages. CI uses three GitHub Actions, pinned to their current major ver
 | Package | Why | License | Maintenance |
 |---|---|---|---|
 | pdfjs-dist (core and ui) | Mozilla's PDF.js: reads a PDF attachment's text in core (in a worker thread with a memory cap and time limit) and draws its pages in the UI. Never runs scripts embedded in a PDF. Its optional native `@napi-rs/canvas` (only for drawing in Node) is turned off in `pnpm-workspace.yaml`. Needs Node 22.13+. | Apache-2.0 | very active (Mozilla, release every month or so) |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

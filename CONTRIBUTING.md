@@ -46,4 +46,4 @@ by the owner after merging and noted in [CHANGELOG.md](CHANGELOG.md).
 3. **Actions** (Settings → Actions → General): "Require approval for all outside collaborators" for fork PRs, and workflow permissions "Read repository contents".
 4. **Security** (Settings → Code security): turn on secret scanning, push protection, Dependabot alerts and security updates.
 5. **Tags**: protect `v*` tags (Rules → Rulesets → Tag rules) so only you can create release tags.
-6. **Private or public**: while the repo is private, only invited people see it. Before making it public, pick a license (none means nobody else may reuse the code) and check the history once more.
+6. **Private or public**: while the repo is private, only invited people see it. The code is under the MIT license ([LICENSE](LICENSE)); before making it public, check the history once more.

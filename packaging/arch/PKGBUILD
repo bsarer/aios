@@ -11,7 +11,7 @@ pkgrel=1
 pkgdesc='A chat that works with your mail, calendar, files and apps, for Omarchy'
 arch=('x86_64' 'aarch64')
 url='https://github.com/bsarer/aios'
-license=('LicenseRef-unreleased')
+license=('MIT')
 # nodejs runs it; libsecret (secret-tool) keeps the keys; chromium shows the chat; jq, curl and
 # hyprland are what the kiosk launcher and window rules use. The rest are the programs the chat's
 # own features call (Omarchy has them; listed so Astra never finds one missing): notify-send
@@ -63,6 +63,7 @@ package() {
   install -Dm644 packaging/arch/astra.desktop "$pkgdir/usr/share/applications/astra.desktop"
   install -Dm644 packaging/arch/astra.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/astra.svg"
   install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   # U1: which commit and checkout this was built from (build.sh), for astra update.
   [[ -f BUILD_INFO.json ]] && install -Dm644 BUILD_INFO.json "$lib/BUILD_INFO.json"
   true

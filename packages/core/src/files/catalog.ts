@@ -127,6 +127,10 @@ export interface SearchHit {
   fields: string[];
   /** A few words of the file's text around the match (file text: untrusted, plain text only). */
   snippet?: string | undefined;
+  /** The words are in the file's name or title: as a phrase, all of them, or all but one (of three or more). */
+  title?: 'phrase' | 'words' | 'most' | undefined;
+  /** Set when the file has only some of the words. */
+  words?: { matched: number; of: number } | undefined;
 }
 
 /** F3: the best matches by meaning, with their cosine similarity. */
@@ -147,6 +151,39 @@ const fromBlob = (b: Buffer) => new Float32Array(b.buffer.slice(b.byteOffset, b.
 /** Words of a query, for FTS5: letters and digits only, so nothing in it is FTS syntax. */
 export function queryWords(q: string): string[] {
   return [...new Set((q.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 0))].slice(0, 8);
+}
+
+/** One query word for FTS5: a word start from three letters on, else the whole word only. */
+const ftsTerm = (w: string) => (w.length > 2 ? `"${w}"*` : `"${w}"`);
+
+/** Lower case, accents off: as the index's tokenizer sees words. */
+const plainWords = (s: string) => (s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+
+/**
+ * How the query's words sit in a file's name (without its type ending) or title: how many of
+ * them are there, and whether they are there in order, as a phrase.
+ */
+export function nameMatch(query: string[], f: Pick<IndexedFile, 'name' | 'facts'>): { phrase: boolean; count: number } {
+  const q = query.flatMap((w) => plainWords(w));
+  const base = f.name.includes('.') && f.name.lastIndexOf('.') > 0 ? f.name.slice(0, f.name.lastIndexOf('.')) : f.name;
+  const fits = (t: string, w: string) => t === w || (w.length > 2 && t.startsWith(w));
+  let best = { phrase: false, count: 0 };
+  for (const text of [base, f.facts?.title ?? '']) {
+    const t = plainWords(text);
+    if (!t.length || !q.length) continue;
+    const count = q.filter((w) => t.some((x) => fits(x, w))).length;
+    let phrase = false;
+    for (let i = 0; i + q.length <= t.length && !phrase; i++) phrase = q.every((w, k) => fits(t[i + k]!, w));
+    if (phrase || count > best.count) best = { phrase: phrase || best.phrase, count: Math.max(count, best.count) };
+  }
+  return best;
+}
+
+/** How well a file's name or title holds the query's `n` words, for SearchHit.title. */
+function titleTier(named: { phrase: boolean; count: number }, n: number): SearchHit['title'] {
+  if (named.phrase) return 'phrase';
+  if (named.count === n) return 'words';
+  return n >= 3 && named.count === n - 1 ? 'most' : undefined;
 }
 
 const splitList = (s: string | null) => (s ? s.split('\n').filter(Boolean) : []);
@@ -520,9 +557,18 @@ export class FileCatalog {
   }
 
   /**
-   * Files matching all the words (as word prefixes) in their name, folder, title, keywords,
-   * tags, summary, details or (F3) text, best first; or, with no words, the newest files
-   * matching the filters. When all the words together find nothing, any of them will do.
+   * Files matching the words in their name, folder, title, keywords, tags, summary, details or
+   * (F3) text, best first; or, with no words, the newest files matching the filters. Words of
+   * three letters or more match as word starts, shorter ones ("do", "os") only as whole words,
+   * so "do" doesn't find every file in Downloads.
+   *
+   * Best first means: the words as a phrase in the name or title ("What AI OS can do"), then all
+   * of them there, then all but one of three or more there, then by how many of the words a file has, the name and title counting twice,
+   * then the text ranking (each word a file has counts twice, once more when it is in the name or
+   * title). Files missing one word (of three or more) join those that have all of
+   * them, so one extra word can't hide the file the user named; with two words, files with one of
+   * them join only when fewer than three have both. When nothing has all the words, any of them
+   * will do (`loose`).
    * F3: `hits` says where each file matched, with a few words of its text around the match.
    */
   search(q: SearchQuery): { files: IndexedFile[]; loose: boolean; hits: Map<string, SearchHit> } {
@@ -536,7 +582,7 @@ export class FileCatalog {
     }
     type HitRow = Row & { h_name: string; h_folder: string; h_title: string; h_keywords: string; h_tags: string; h_summary: string; h_details: string; h_body: string };
     const mark = (col: number) => `highlight(file_fts, ${col}, '${HIT_START}', '${HIT_END}')`;
-    const run = (match: string) =>
+    const run = (match: string, n: number) =>
       this.db
         .prepare(
           `SELECT i.*, ${[1, 2, 3, 4, 5, 6, 7].map((c, n) => `instr(${mark(c)}, '${HIT_START}') AS h_${['name', 'folder', 'title', 'keywords', 'tags', 'summary', 'details'][n]}`).join(', ')},
@@ -544,22 +590,55 @@ export class FileCatalog {
            FROM file_fts f JOIN file_index i ON i.path = f.path WHERE file_fts MATCH ? ${where.length ? `AND ${where.join(' AND ')}` : ''}
            ORDER BY bm25(file_fts, 0, 10, 2, 6, 4, 8, 2, 3, 1), i.mtime_ms DESC LIMIT ?`,
         )
-        .all(match, ...params, limit) as HitRow[];
-    const terms = words.map((w) => `"${w}"*`);
-    let rows = run(terms.join(' AND '));
-    let loose = false;
-    if (!rows.length && words.length > 1) {
-      rows = run(terms.join(' OR '));
-      loose = true;
+        .all(match, ...params, n) as HitRow[];
+    const terms = words.map(ftsTerm);
+    const all = run(terms.join(' AND '), limit);
+    const loose = !all.length && words.length > 1;
+    let rows: HitRow[] = all;
+    const full = new Set(all.map((r) => r.path));
+    const n = words.length;
+    if (n > 1 && (loose || n >= 3 || all.length < 3)) {
+      const some = run(terms.join(' OR '), Math.max(limit, 50)).filter((r) => !full.has(r.path));
+      rows = [...all, ...some];
     }
-    for (const r of rows) {
+    // How many of the words each file has, anywhere in it.
+    const matched = new Map<string, number>(rows.map((r) => [r.path, full.has(r.path) ? n : 0]));
+    const partial = rows.filter((r) => !full.has(r.path)).map((r) => r.path);
+    if (partial.length) {
+      const has = this.db.prepare(`SELECT path FROM file_fts WHERE file_fts MATCH ? AND path IN (${partial.map(() => '?').join(',')})`);
+      for (const t of terms) for (const r of has.all(t, ...partial) as { path: string }[]) matched.set(r.path, (matched.get(r.path) ?? 0) + 1);
+    }
+    // Not loose: a file missing more than one word (or, with two words, missing one when three have both) is left out.
+    const need = loose ? 1 : n >= 3 ? n - 1 : all.length < 3 ? 1 : n;
+    rows = rows.filter((r) => (matched.get(r.path) ?? 0) >= need);
+    const ranked = rows.map((r, order) => {
+      const f = this.file(r);
+      const named = nameMatch(words, f);
+      return { r, f, order, named, tier: titleTier(named, n), score: 2 * (matched.get(r.path) ?? 0) + named.count };
+    });
+    const rank = { phrase: 3, words: 2, most: 1 } as const;
+    ranked.sort(
+      (a, b) =>
+        (b.tier ? rank[b.tier] : 0) - (a.tier ? rank[a.tier] : 0) ||
+        b.score - a.score ||
+        Number(full.has(b.r.path)) - Number(full.has(a.r.path)) ||
+        a.order - b.order,
+    );
+    const out = ranked.slice(0, limit);
+    for (const { r, tier } of out) {
       const flags = [r.h_name, r.h_folder, r.h_title, r.h_keywords, r.h_tags, r.h_summary, r.h_details].map((x) => Number(x) > 0);
       const inBody = r.h_body.includes(HIT_START);
       const fields = FTS_FIELDS.filter((_f, n) => (n < flags.length ? flags[n] : inBody));
       const snippet = inBody ? r.h_body.replaceAll(HIT_START, '').replaceAll(HIT_END, '').replace(/\s+/g, ' ').trim() : undefined;
-      hits.set(r.path, { fields, ...(snippet ? { snippet } : {}) });
+      const m = matched.get(r.path) ?? 0;
+      hits.set(r.path, {
+        fields,
+        ...(snippet ? { snippet } : {}),
+        ...(tier ? { title: tier } : {}),
+        ...(m < n ? { words: { matched: m, of: n } } : {}),
+      });
     }
-    return { files: rows.map((r) => this.file(r)), loose, hits };
+    return { files: out.map((x) => x.f), loose, hits };
   }
 
   /** F3: rows by path, in the order given; paths no longer indexed are left out. */

@@ -611,6 +611,8 @@ type DocumentItem = Extract<ChatItem, { kind: 'document' }>;
 type FileResultsItem = Extract<ChatItem, { kind: 'file_results' }>;
 type FileResultRow = FileResultsItem['files'][number];
 
+const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth'];
+
 const RESULT_KIND: Record<FileResultRow['fileKind'], string> = { pdf: 'PDF', image: 'Picture', word: 'Word document', sheet: 'Excel spreadsheet', text: 'Text file', other: 'File' };
 
 /** F3: the best files of a search, why each matched, and Open. Names, folders and snippets come from files: plain text only. */
@@ -632,6 +634,11 @@ function FileResultsCard({ item, actions }: { item: FileResultsItem; actions: Me
               <div data-testid="file-result-why" className="text-sm">
                 {r.why}
               </div>
+              {r.sameAs && (
+                <div data-testid="file-result-copy" className="text-sm" style={{ color: 'var(--muted)' }}>
+                  Same contents as the {ORDINAL[r.sameAs - 1] ?? `number ${r.sameAs}`} one: a copy in another place.
+                </div>
+              )}
               {r.snippet && (
                 <div data-testid="file-result-snippet" className="mt-1 text-sm italic" style={{ color: 'var(--muted)' }}>
                   “{r.snippet}”

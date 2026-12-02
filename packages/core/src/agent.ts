@@ -158,7 +158,17 @@ function otherNote(ids: string[], calendar: boolean, document: boolean, o: Other
  * steer, or keep blocking the change tools in, every later turn. The chat on screen keeps
  * everything; this only changes what the model is sent.
  */
-export function quarantineEarlierEmail(messages: ChatMessage[], returnsUntrusted: (name: string) => boolean): ChatMessage[] {
+/**
+ * Added to the note when the hidden exchange found files and file_results is there: found in use,
+ * "yes" and "show me the other two" after a search came with no idea which files were meant, so
+ * the model searched again in its own words and showed the same wrong file.
+ */
+export const FILES_FOLLOW_UP =
+  ' I found files then. If the user follows up on them ("yes", "open it", "the second one", "the other two", "the newest"), call file_results first to see those same files again, in the same order, and show the ones they mean with its show; don\'t search again with new words.';
+
+const FOUND_FILES = new Set(['files_search', 'files_list', 'file_results']);
+
+export function quarantineEarlierEmail(messages: ChatMessage[], returnsUntrusted: (name: string) => boolean, o: { fileResults?: boolean } = {}): ChatMessage[] {
   const tainted = (m: ChatMessage) => (m.role === 'tool' && returnsUntrusted(m.name)) || UNTRUSTED_MARK.test(m.content ?? '');
   let current = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -204,7 +214,9 @@ export function quarantineEarlierEmail(messages: ChatMessage[], returnsUntrusted
         // Mail, anything unrecognised (strictest), or wrapped text that no untrusted tool returned.
         email: untrustedTools.some((n) => n.startsWith('mail_') || !known(n)) || !untrustedTools.length,
       };
-      out.push({ role: 'assistant', content: quarantineNote([...new Set(ids)], calendar, document, knowledge, other) });
+      const note = quarantineNote([...new Set(ids)], calendar, document, knowledge, other);
+      const files = o.fileResults && span.some((x) => x.role === 'tool' && FOUND_FILES.has(x.name));
+      out.push({ role: 'assistant', content: files ? `${note.slice(0, -1)}${FILES_FOLLOW_UP})` : note });
     } else out.push(...span);
     i = end;
   }
@@ -274,12 +286,13 @@ export class Agent {
       const system = chatSystemPrompt({ userName: this.o.userName, now: formatNow(this.clock(), this.o.timeZone), calendar: tools.has('calendar_list'), documents: tools.has('doc_read'), todos: tools.has('todo_add'), video: tools.has('video_play'), web: tools.has('web_open'), webRead: tools.has('web_read'), music: tools.has('music_control'), knowledge: tools.has('knowledge_read'), knowledgeSearch: tools.has('knowledge_search'), contacts: tools.has('contacts_find'), signal: tools.has('signal_draft'), routines: tools.has('routine_show'), assistantName: voice.name, tone: voice.tone });
       const closing = voiceReminder(voice.tone);
       const returnsUntrusted = (name: string) => tools.returnsUntrusted(name);
+      const fold = { fileResults: tools.has('file_results') };
       // Fold earlier email and knowledge exchanges into their short notes before the token
       // budget trims the window, so a long result read earlier can't push the user's own
       // earlier questions (and what "her" refers to) out of view.
       const messages = this.o.memory
-        ? this.o.memory.context(system, text, quarantineEarlierEmail(store.recentTurns(CONTEXT_TURNS_BUDGETED), returnsUntrusted), closing)
-        : quarantineEarlierEmail([{ role: 'system', content: `${system}\n\n${closing}` }, ...store.recentTurns(CONTEXT_TURNS)], returnsUntrusted);
+        ? this.o.memory.context(system, text, quarantineEarlierEmail(store.recentTurns(CONTEXT_TURNS_BUDGETED), returnsUntrusted, fold), closing)
+        : quarantineEarlierEmail([{ role: 'system', content: `${system}\n\n${closing}` }, ...store.recentTurns(CONTEXT_TURNS)], returnsUntrusted, fold);
       // Decided in code from what the model can see, so an email cannot talk its way out of it.
       const sources = untrustedSources(messages, returnsUntrusted);
       const untrustedInContext = sources.size > 0;

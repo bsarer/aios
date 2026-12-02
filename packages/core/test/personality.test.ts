@@ -58,7 +58,8 @@ function rig(o: { script?: { toolCalls?: ToolCall[]; text?: string }[]; tone?: T
     personality,
   });
   shell.subscribe((e) => events.push(e));
-  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : []));
+  // Kept notices and passing notes (Agent.notice 'note') alike: both are lines code wrote for the user.
+  const notices = () => events.flatMap((e) => (e.type === 'item' && e.item.kind === 'notice' ? [e.item.text] : e.type === 'note' ? [e.text] : []));
   const system = (i = -1) => requests.at(i)?.messages[0]?.content as string;
   return { shell, store, personality, requests, notices, system, log: () => readFileSync(auditPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>) };
 }

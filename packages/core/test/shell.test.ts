@@ -147,11 +147,13 @@ describe('agent loop', () => {
   });
 
   it('refuses a second request while busy', async () => {
-    const { shell, items } = setup([{ text: ['a'], hang: true }]);
+    const { shell, items, events } = setup([{ text: ['a'], hang: true }]);
     const first = shell.handle({ type: 'send', text: 'one' });
     await new Promise((r) => setTimeout(r, 10));
     await shell.handle({ type: 'send', text: 'two' });
-    expect(items().at(-1)).toMatchObject({ kind: 'notice', text: expect.stringContaining('Esc') });
+    // A passing note above the message box, never kept in the chat.
+    expect(events.at(-1)).toMatchObject({ type: 'note', text: expect.stringContaining('Esc') });
+    expect(items().some((i) => i.kind === 'notice')).toBe(false);
     await shell.handle({ type: 'stop' });
     await first;
   });
@@ -166,12 +168,12 @@ describe('slash commands', () => {
   });
 
   it('/pause blocks model calls until /resume and survives restart', async () => {
-    const { shell, model, store, items } = setup([{ text: ['ok'] }]);
+    const { shell, model, store, events } = setup([{ text: ['ok'] }]);
     await shell.handle({ type: 'send', text: '/pause' });
     expect(shell.status().agent).toBe('paused');
     await shell.handle({ type: 'send', text: 'hello' });
     expect(model.requests).toHaveLength(0);
-    expect(items().at(-1)).toMatchObject({ kind: 'notice', text: expect.stringContaining('/resume') });
+    expect(events.filter((e) => e.type === 'note').at(-1)).toMatchObject({ text: expect.stringContaining('/resume') });
     expect(store.getSetting('paused')).toBe('1');
     await shell.handle({ type: 'send', text: '/resume' });
     await shell.handle({ type: 'send', text: 'hello' });
@@ -394,7 +396,7 @@ describe('Clear', () => {
     await new Promise((r) => setTimeout(r, 10));
     await busy.shell.handle({ type: 'chat_clear' });
     expect(busy.store.clearedAt).toBeNull();
-    expect(busy.items().at(-1)).toMatchObject({ kind: 'notice', text: expect.stringContaining('Esc') });
+    expect(busy.events.at(-1)).toMatchObject({ type: 'note', text: expect.stringContaining('Esc') });
     await busy.shell.handle({ type: 'stop' });
     await run;
   });

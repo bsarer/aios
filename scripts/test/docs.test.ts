@@ -358,7 +358,7 @@ describe('the Edit button (D3)', () => {
     await viewer.edit(posted[0]!.id);
     expect(steps).toEqual(['open WordCraft elsewhere']);
     expect(opened).toEqual([`word ${join(fx.documents, 'report.docx')}`]);
-    expect(notices).toEqual(['info: Opened report.docx in WordCraft on screen DP-2. Save it there; Open here shows the saved version.']);
+    expect(notices).toEqual(['note: Opened report.docx in WordCraft on screen DP-2. Save it there; Open here shows the saved version.']);
     expect(log().at(-1)).toMatchObject({ tool: 'doc_open_app', tier: 'device', via: 'click', decision: 'approved', app: 'WordCraft', path: join(fx.documents, 'report.docx') });
     expect(fx.calls()).toEqual([]);
   });

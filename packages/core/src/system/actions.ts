@@ -90,7 +90,8 @@ export interface SystemActionsOptions {
   controls: SystemControls;
   audit: AuditLog;
   show: (item: ChatItem, isNew: boolean) => void;
-  notice: (level: 'info' | 'warning' | 'error', text: string) => void;
+  /** 'note' passes above the message box (Agent.notice); the others stay in the chat. */
+  notice: (level: 'note' | 'info' | 'warning' | 'error', text: string) => void;
   isPaused?: () => boolean;
   clock?: () => number;
   newId?: () => string;
@@ -278,7 +279,7 @@ export class SystemActions {
     }
     if (this.o.isPaused?.()) {
       audit({ decision: 'denied', reason: 'paused' });
-      this.o.notice('info', 'I am paused, so I changed nothing. Type /resume, then click again.');
+      this.o.notice('note', 'I am paused, so I changed nothing. Type /resume, then click again.');
       return 'refused';
     }
     if (!this.transition(id, ['pending'], 'running')) {

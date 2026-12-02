@@ -48,7 +48,8 @@ export interface DocumentFilesOptions {
     open: OpenDocument;
     /** S7: apps open away from the chat's screen or workspace. */
     window: Pick<ChatWindow, 'appStarting' | 'appFailed'>;
-    notice: (level: 'info' | 'warning', text: string) => void;
+    /** 'note' passes above the message box (Agent.notice); the others stay in the chat. */
+    notice: (level: 'note' | 'info' | 'warning', text: string) => void;
   };
   clock?: () => number;
 }
@@ -150,6 +151,6 @@ export class DocumentFiles {
       return ed.notice('warning', `${app} didn't start: ${(err as Error).message.slice(0, 200)}`);
     }
     const where = at && 'screen' in at ? ` on screen ${at.screen}` : at ? ` on workspace ${at.workspace}` : '';
-    ed.notice('info', `Opened ${item.name} in ${app}${where}. Save it there; Open here shows the saved version.`);
+    ed.notice('note', `Opened ${item.name} in ${app}${where}. Save it there; Open here shows the saved version.`);
   }
 }

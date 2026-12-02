@@ -58,7 +58,8 @@ export interface RoutineActionsOptions {
   audit: AuditLog;
   /** Posts a new card (isNew) or re-renders one. */
   show: (item: ChatItem, isNew: boolean) => void;
-  notice: (level: 'info' | 'warning', text: string) => void;
+  /** 'note' passes above the message box (Agent.notice); the others stay in the chat. */
+  notice: (level: 'note' | 'info' | 'warning', text: string) => void;
   /** Opens a file in the user's editor; resolves with the editor's name. */
   openEditor?: (path: string) => Promise<string>;
   clock?: () => number;
@@ -179,7 +180,7 @@ export class RoutineActions {
       if (this.o.folder.read(slug) === null) throw new Error(`there is no ${slug}.md any more`);
       const editor = await this.o.openEditor(this.o.folder.pathOf(slug));
       audit({ ok: true, editor });
-      this.o.notice('info', `Opened ${this.fileText(slug)} in ${editor}. Save it there; the change applies at once (/routines shows it).`);
+      this.o.notice('note', `Opened ${this.fileText(slug)} in ${editor}. Save it there; the change applies at once (/routines shows it).`);
     } catch (err) {
       audit({ ok: false });
       this.o.notice('warning', `I couldn't open ${slug}.md: ${(err as Error).message.slice(0, 200)}. It is ${this.fileText(slug)}; open it in any text editor.`);

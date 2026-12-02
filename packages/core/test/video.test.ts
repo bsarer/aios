@@ -312,10 +312,13 @@ describe('/play in the shell (V1)', () => {
       readWifi: async () => null,
       video: { pick: (text) => pickVideo(roots, text) },
     });
+    const notes: string[] = [];
+    shell.subscribe((e) => void (e.type === 'note' && notes.push(e.text)));
     await shell.handle({ type: 'send', text: '/play' });
     expect(played).toEqual([{ kind: 'file', path: join(home, 'screenrecording.mp4') }]);
     expect(requests).toHaveLength(0);
-    expect(store.recentItems().at(-1)).toMatchObject({ kind: 'notice', text: 'Playing screenrecording.mp4 in mpv.' });
+    // A passing note above the message box, not a chat item.
+    expect(notes.at(-1)).toBe('Playing screenrecording.mp4 in mpv.');
     const log = readFileSync(auditPath, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(log.at(-1)).toMatchObject({ tool: 'video_play', tier: 'device', decision: 'allowed', ok: true });
     await shell.handle({ type: 'send', text: '/play file:///etc/passwd' });

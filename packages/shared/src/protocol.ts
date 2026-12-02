@@ -716,6 +716,11 @@ export const ServerEvent = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('wallpaper'), wallpaper: Wallpaper }),
   z.strictObject({ type: z.literal('focus'), focus: Focus }),
   z.strictObject({ type: z.literal('now_playing'), nowPlaying: NowPlaying }),
+  /**
+   * A passing note written by code (an acknowledgement such as "Settings opened"): shown for a few
+   * seconds in one line above the message box, never stored, never a chat item, never model context.
+   */
+  z.strictObject({ type: z.literal('note'), text: z.string().max(1000) }),
 ]);
 export type ServerEvent = z.infer<typeof ServerEvent>;
 
@@ -740,14 +745,16 @@ export interface ChatState {
   frames: Frames;
   /** MU2: the song playing now, or null. */
   nowPlaying: NowPlaying;
+  /** The latest passing note; `n` counts notes, so the same words again restart the line's timer. */
+  note: { text: string; n: number } | null;
 }
 
-export const initialChatState: ChatState = { userName: '', items: [], status: null, theme: {}, widgets: null, clearedAt: null, signals: [], wallpaper: null, focus: null, frames: null, nowPlaying: null };
+export const initialChatState: ChatState = { userName: '', items: [], status: null, theme: {}, widgets: null, clearedAt: null, signals: [], wallpaper: null, focus: null, frames: null, nowPlaying: null, note: null };
 
 export function applyEvent(state: ChatState, ev: ServerEvent): ChatState {
   switch (ev.type) {
     case 'hello':
-      return { userName: ev.userName, items: ev.items, status: ev.status, theme: ev.theme, widgets: ev.widgets ?? null, clearedAt: ev.clearedAt ?? null, signals: ev.signals ?? [], wallpaper: ev.wallpaper ?? null, focus: ev.focus ?? null, frames: ev.frames ?? null, nowPlaying: ev.nowPlaying ?? null };
+      return { userName: ev.userName, items: ev.items, status: ev.status, theme: ev.theme, widgets: ev.widgets ?? null, clearedAt: ev.clearedAt ?? null, signals: ev.signals ?? [], wallpaper: ev.wallpaper ?? null, focus: ev.focus ?? null, frames: ev.frames ?? null, nowPlaying: ev.nowPlaying ?? null, note: null };
     case 'item':
       return { ...state, items: [...state.items.filter((i) => i.id !== ev.item.id), ev.item] };
     case 'patch':
@@ -769,5 +776,7 @@ export function applyEvent(state: ChatState, ev: ServerEvent): ChatState {
       return { ...state, focus: ev.focus };
     case 'now_playing':
       return { ...state, nowPlaying: ev.nowPlaying };
+    case 'note':
+      return { ...state, note: { text: ev.text, n: (state.note?.n ?? 0) + 1 } };
   }
 }

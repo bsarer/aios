@@ -1375,6 +1375,16 @@ export function Message({ item, actions }: { item: ChatItem; actions: MessageAct
       );
     case 'notice': {
       const tone = item.level === 'error' ? 'danger' : item.level === 'warning' ? 'warning' : 'accent';
+      // An answer the user asked to read (/cost, /help…) is one quiet line; warnings and errors keep their card.
+      if (item.level === 'info')
+        return (
+          <div data-kind="notice" data-level="info" className="notice-quiet flex items-start gap-2.5 text-[15px]">
+            <span className="shrink-0 pt-[3px]" style={{ color: 'var(--accent)' }}>
+              <Icon name="info" size={15} />
+            </span>
+            <div className="min-w-0 flex-1 whitespace-pre-wrap">{item.text}</div>
+          </div>
+        );
       return (
         <div data-kind="notice" data-tone={tone === 'danger' ? 'danger' : undefined} className="card flex items-start gap-3 px-4 py-3 text-[15px]">
           <span className="tile" data-tone={tone}>

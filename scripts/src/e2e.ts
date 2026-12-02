@@ -1008,7 +1008,7 @@ async function main(): Promise<void> {
     check('Edit closes the viewer', await waitFor(async () => (await page.getByTestId('document-viewer').count()) === 0));
     const salesPath = join(docs.documents, 'Finance', 'sales.xlsx');
     check('Edit opens the file in GridCraft', await waitFor(async () => existsSync(appsOpened) && readFileSync(appsOpened, 'utf8') === `pretend-gridcraft ${salesPath}\n`, 10_000));
-    check('the chat says where it opened', await waitFor(async () => (await page.locator('[data-kind="notice"]').last().innerText()).includes('Opened sales.xlsx in GridCraft')));
+    check('a passing note says where it opened', await waitFor(async () => (await page.getByTestId('passing-note').count()) === 1 && (await page.getByTestId('passing-note').innerText()).includes('Opened sales.xlsx in GridCraft')));
     await page.getByTestId('document-edit').click();
     check('Edit on the card opens it too', await waitFor(async () => readFileSync(appsOpened, 'utf8').split('\n').filter(Boolean).length === 2, 10_000));
     // 12. Editing documents (D2): the change waits on a card; Save writes a new file next to the original.
@@ -1261,9 +1261,14 @@ async function main(): Promise<void> {
     await page.getByTestId('feedback-kind-problem').click();
     await page.getByTestId('feedback-text').fill('The brief opened twice\nafter a restart');
     await page.getByTestId('feedback-text').press('Enter');
-    check('saving shows thanks and the chat confirms it', await waitFor(async () => (await page.getByTestId('feedback-saved').count()) === 1 && /idea #1\b/.test(await lastNotice())), await lastNotice());
+    const noticesBefore = await page.locator('[data-kind="notice"]').count();
+    const note = page.getByTestId('passing-note');
+    check('saving shows thanks and a passing note confirms it', await waitFor(async () => (await page.getByTestId('feedback-saved').count()) === 1 && (await note.count()) === 1 && /idea #1\b/.test(await note.innerText())));
     await shot(page, 'feedback-saved');
+    check('the confirmation is not kept in the chat', (await page.locator('[data-kind="notice"]').count()) === noticesBefore);
     check('the card closes by itself after saving', await waitFor(async () => (await fbCard()) === 0, 4000));
+    if (await note.count()) await page.getByTestId('passing-note-close').click();
+    check('the passing note is gone (closed, or timed out)', await waitFor(async () => (await note.count()) === 0));
     await page.getByTestId('feedback').click();
     await page.getByTestId('feedback-list').click();
     check('"See what I\'ve saved" lists it, kind and line break kept', await waitFor(async () => (await lastNotice()).includes('Problem: The brief opened twice\nafter a restart')), await lastNotice());
@@ -1296,7 +1301,7 @@ async function main(): Promise<void> {
     await input.fill('/wallpaper ~/Pictures/Walls/dusk hills.png');
     await input.press('Enter');
     const wallpaper = page.getByTestId('wallpaper');
-    check('/wallpaper puts the picture behind the chat', await waitFor(async () => (await wallpaper.count()) === 1 && (await wallpaper.getAttribute('data-dim')) === 'medium'), await lastNotice());
+    check('/wallpaper puts the picture behind the chat', await waitFor(async () => (await wallpaper.count()) === 1 && (await wallpaper.getAttribute('data-dim')) === 'medium'), await note.innerText({ timeout: 2000 }).catch(() => ''));
     // A string, since the scripts are typed without the DOM.
     const loaded = await page.evaluate<string>(`(async () => {
       const m = /url\\("?([^")]+)"?\\)/.exec(getComputedStyle(document.querySelector('[data-testid="wallpaper"]')).backgroundImage);
@@ -1321,7 +1326,7 @@ async function main(): Promise<void> {
     const before = await wallpaper.getAttribute('style');
     await input.fill('/wallpaper aurora');
     await input.press('Enter');
-    check('/wallpaper aurora puts a built-in sample behind the chat', await waitFor(async () => (await wallpaper.getAttribute('style')) !== before), await lastNotice());
+    check('/wallpaper aurora puts a built-in sample behind the chat', await waitFor(async () => (await wallpaper.getAttribute('style')) !== before), await note.innerText({ timeout: 2000 }).catch(() => ''));
     await input.fill('/wallpaper medium');
     await input.press('Enter');
     await waitFor(async () => (await wallpaper.getAttribute('data-dim')) === 'medium');

@@ -677,10 +677,11 @@ async function main(): Promise<void> {
     show: (item, isNew) => (isNew ? shell?.agent.post(item) : shell?.patchItem(item)),
   });
   for (const t of mailActionTools({ actions: mailActions, userName: config.user.name })) tools.register(t);
+  const feedback = new FeedbackLog(join(configDir(), 'feedback.jsonl'));
   shell = new Shell({
     store,
     personality,
-    feedback: new FeedbackLog(join(configDir(), 'feedback.jsonl')),
+    feedback,
     ...(routineFolder ? { routines: routineFolder } : {}),
     ...(routineActions ? { routineActions } : {}),
     notify: desktopNotify,
@@ -804,6 +805,7 @@ async function main(): Promise<void> {
     ...(dictation ? { speech: dictation } : {}),
     wallpaper,
     ...(frames ? { frames } : {}),
+    feedback,
   });
   await app.listen({ host: '127.0.0.1', port: config.ui.port });
   approvals.recover();

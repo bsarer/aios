@@ -276,3 +276,8 @@ body {
   .focus-line, .passing-note { animation: none; }
   .focus-bars i { animation: none; transform: scaleY(0.7); }
 }
+
+/* Save to knowledge base: shown when the pointer is on the reply, or the button has keyboard focus. */
+.reply-save { opacity: 0; transition: opacity 150ms; }
+[data-kind="assistant"]:hover .reply-save, .reply-save:focus-within { opacity: 0.8; }
+@media (hover: none) { .reply-save { opacity: 0.7; } }

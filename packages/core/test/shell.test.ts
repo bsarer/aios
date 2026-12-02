@@ -241,7 +241,8 @@ describe('slash commands', () => {
 
     check = async () => ({ state: 'current', commit: 'c'.repeat(40), branch: 'origin/main' });
     await t.shell.handle({ type: 'send', text: '/update' });
-    expect(t.items().at(-1)).toMatchObject({ state: 'current', headline: expect.stringContaining('up to date (ccccccc') });
+    // Nothing to install: one quiet line, not a card.
+    expect(t.items().at(-1)).toMatchObject({ kind: 'notice', level: 'info', text: expect.stringContaining('up to date (ccccccc') });
   });
 
   it('after an update restarts Astra, says which version is running and closes the old Update cards (U1)', async () => {
@@ -258,11 +259,17 @@ describe('slash commands', () => {
     expect(t.items()).toHaveLength(1);
     installed = 'b'.repeat(40);
     await t.shell.noteInstalledVersion();
-    expect(t.store.getItem('update-1')).toMatchObject({ state: 'current', headline: 'Updated: Astra is now running bbbbbbb.' });
-    expect(t.items().at(-1)).toMatchObject({ kind: 'notice', text: expect.stringContaining('running the latest version (bbbbbbb on origin/main)') });
+    // The card that started the update says it is done, and nothing else is added.
+    expect(t.store.getItem('update-1')).toMatchObject({ state: 'current', headline: 'Updated: Astra is now running bbbbbbb, the latest version.' });
+    expect(t.items()).toHaveLength(1);
     await t.shell.noteInstalledVersion();
+    expect(t.items()).toHaveLength(1);
+    // Updated from a terminal, with no card to close: one quiet line.
+    installed = 'd'.repeat(40);
+    await t.shell.noteInstalledVersion();
+    expect(t.items().at(-1)).toMatchObject({ kind: 'notice', level: 'info', text: expect.stringContaining('running the latest version (ddddddd on origin/main)') });
     expect(t.items().filter((i) => i.kind === 'notice')).toHaveLength(1);
-    expect(t.audits().filter((a) => a.kind === 'update').map((a) => a.event)).toEqual(['installed']);
+    expect(t.audits().filter((a) => a.kind === 'update').map((a) => a.event)).toEqual(['installed', 'installed']);
   });
 
   it('the model has no tool that updates Astra (U1)', () => {

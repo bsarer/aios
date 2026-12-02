@@ -464,7 +464,7 @@ export const ALPHA_TOOLS = [
     name: 'files_search',
     tier: 'read',
     description:
-      "Search the index of the user's files by what they are about or what is in them, not just their name: each file has facts (type, size, when it was created and modified, pages, sheets, title, author), a short description and keywords written when it was indexed (pictures too, when the local vision model is on: \"the photo of the receipt\"), its text, and the user's own tags; when the local embedding model is on, files close in meaning match too (\"car insurance\" finds an auto policy). Use it for questions like \"the lease I signed last spring\", \"photos from the beach last July\", \"the contract that mentions a 90-day notice period\", \"invoices from Hetzner\" or \"spreadsheets about the budget\". Put the user's describing words in query. Best first; with no query, the newest files matching the filters. With a query, a card with the best 3 and Open buttons is shown to the user; pass card: false when you are looking for a file for your own next step (to attach or play it, say). Then use the paths with file_read, doc_read, file_show and so on.",
+      "Search the index of the user's files by what they are about or what is in them, not just their name: each file has facts (type, size, when it was created and modified, pages, sheets, title, author), a short description and keywords written when it was indexed (pictures too, when the local vision model is on: \"the photo of the receipt\"), its text, and the user's own tags; when the local embedding model is on, files close in meaning match too (\"car insurance\" finds an auto policy). Use it for questions like \"the lease I signed last spring\", \"photos from the beach last July\", \"the contract that mentions a 90-day notice period\", \"invoices from Hetzner\" or \"spreadsheets about the budget\". Put the user's describing words in query. Best first; with no query, the newest files matching the filters. With a query, a card with the best 3 and Open buttons is shown to the user (every file named like the words, up to 5, when there are several); pass card: false when you are looking for a file for your own next step (to attach or play it, say). Then use the paths with file_read, doc_read, file_show and so on.",
     input: z.strictObject({
       query: z.string().min(1).max(300).optional().describe('Words to look for, e.g. "lease apartment 2026"'),
       kinds: z.array(z.enum(['pdf', 'image', 'word', 'sheet', 'text', 'video', 'audio', 'other'])).max(8).optional().describe('image is pictures and photos'),
@@ -479,6 +479,16 @@ export const ALPHA_TOOLS = [
       createdBefore: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD, not included'),
       limit: z.int().min(1).max(50).optional(),
       card: z.boolean().optional().describe('Show the best 3 on a card with Open buttons (default true when there is a query)'),
+    }),
+  }),
+  def({
+    name: 'file_results',
+    tier: 'read',
+    description:
+      "The files an earlier files_search or files_list (with a query) found, again, numbered in the order given then, with which ones were on the results card and which are copies of each other. Use it for follow-ups on files found earlier (\"yes\", \"open it\", \"the second one\", \"show me the other two\") instead of searching again with new words. Pass show with numbers (up to 5) to put those files on a card with Open buttons, for example show: [2, 3] for \"the other two\" after a card that showed only number 1. set: 2 is the results before the latest.",
+    input: z.strictObject({
+      set: z.int().min(1).max(5).optional().describe('1 (default) for the latest results, 2 for the ones before'),
+      show: z.array(z.int().min(1).max(50)).min(1).max(5).optional().describe('Numbers to put on a card with Open buttons'),
     }),
   }),
   def({

@@ -84,7 +84,13 @@ export async function rankFiles(q: SearchQuery, o: RankOptions): Promise<RankedF
   const wordWeight = words.loose ? 0.5 : 1;
   words.files.forEach((f, n) => score.set(f.path, (score.get(f.path) ?? 0) + wordWeight / (RRF_K + n + 1)));
   near.forEach((m, n) => score.set(m.path, (score.get(m.path) ?? 0) + 1 / (RRF_K + n + 1)));
-  const order = [...score.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  // A file named (or titled) with the user's words stays above anything found by meaning.
+  const TIER = { phrase: 3, words: 2, most: 1 } as const;
+  const tier = (p: string) => {
+    const t = words.hits.get(p)?.title;
+    return t ? TIER[t] : 0;
+  };
+  const order = [...score.entries()].sort((a, b) => tier(b[0]) - tier(a[0]) || b[1] - a[1]).map(([p]) => p);
   const known = new Map(words.files.map((f) => [f.path, f]));
   const missing = o.catalog.getMany(order.filter((p) => !known.has(p)));
   for (const f of missing) known.set(f.path, f);
@@ -111,7 +117,8 @@ export function whyMatched(path: string, r: Pick<RankedFiles, 'hits' | 'meaning'
   const parts: string[] = [];
   if (hit?.fields.length) {
     const fields = hit.fields.map((f) => FIELD_TEXT[f] ?? f);
-    parts.push(`Your words are in ${fields.length > 1 ? `${fields.slice(0, -1).join(', ')} and ${fields.at(-1)}` : fields[0]}`);
+    const where = fields.length > 1 ? `${fields.slice(0, -1).join(', ')} and ${fields.at(-1)}` : fields[0];
+    parts.push(hit.words ? `${hit.words.matched} of your ${hit.words.of} words are in ${where}` : `Your words are in ${where}`);
   }
   if (r.meaning.has(path)) parts.push(parts.length ? 'and it is close in meaning' : 'Close in meaning to what you asked');
   const why = parts.length ? `${parts.join(' ')}.` : 'Newest match for the filters.';

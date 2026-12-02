@@ -4,6 +4,7 @@ import Markdown from 'react-markdown';
 import { AttachmentViewer } from './AttachmentViewer';
 import { DocumentViewer } from './DocumentViewer';
 import { Card, CardActions, Icon, Mark, NEEDS_OK } from './ui';
+import { worthSaving } from '../save';
 
 /** react-markdown renders no raw HTML by default, which matters: replies can quote email text. */
 function MemoryCard({ item, onDecide }: { item: Extract<ChatItem, { kind: 'memory' }>; onDecide: (decision: 'save' | 'skip') => void }) {
@@ -611,6 +612,8 @@ type DocumentItem = Extract<ChatItem, { kind: 'document' }>;
 type FileResultsItem = Extract<ChatItem, { kind: 'file_results' }>;
 type FileResultRow = FileResultsItem['files'][number];
 
+const ORDINAL = ['first', 'second', 'third', 'fourth', 'fifth'];
+
 const RESULT_KIND: Record<FileResultRow['fileKind'], string> = { pdf: 'PDF', image: 'Picture', word: 'Word document', sheet: 'Excel spreadsheet', text: 'Text file', other: 'File' };
 
 /** F3: the best files of a search, why each matched, and Open. Names, folders and snippets come from files: plain text only. */
@@ -632,6 +635,11 @@ function FileResultsCard({ item, actions }: { item: FileResultsItem; actions: Me
               <div data-testid="file-result-why" className="text-sm">
                 {r.why}
               </div>
+              {r.sameAs && (
+                <div data-testid="file-result-copy" className="text-sm" style={{ color: 'var(--muted)' }}>
+                  Same contents as the {ORDINAL[r.sameAs - 1] ?? `number ${r.sameAs}`} one: a copy in another place.
+                </div>
+              )}
               {r.snippet && (
                 <div data-testid="file-result-snippet" className="mt-1 text-sm italic" style={{ color: 'var(--muted)' }}>
                   “{r.snippet}”
@@ -1006,6 +1014,18 @@ function RoutineChangeCard({ item, actions }: { item: Extract<ChatItem, { kind: 
 
 /** U1: /update's card. All text is written by code, except the changes: commit subjects, shown as plain text. */
 function UpdateCard({ item, actions }: { item: Extract<ChatItem, { kind: 'update' }>; actions: MessageActions }) {
+  // Done or nothing to do ("Updated: …", "Astra is up to date"): one quiet line, like an answer, not a card.
+  if (item.state === 'current')
+    return (
+      <div data-kind="update" data-state="current" className="notice-quiet flex items-start gap-2.5 text-[15px]">
+        <span className="shrink-0 pt-[3px]" style={{ color: 'var(--accent)' }}>
+          <Icon name="download" size={15} />
+        </span>
+        <div data-testid="update-headline" className="min-w-0 flex-1">
+          {item.headline}
+        </div>
+      </div>
+    );
   const tone = item.state === 'failed' ? 'danger' : item.state === 'available' || item.state === 'started' ? 'accent' : 'muted';
   return (
     <Card data-kind="update" data-state={item.state} icon="download" tone={tone} title="Update" badge={item.state === 'available' ? { text: 'Available' } : false}>
@@ -1344,14 +1364,15 @@ export function Message({ item, actions }: { item: ChatItem; actions: MessageAct
               <Markdown>{item.text}</Markdown>
             </div>
             {item.stopped && <div className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>Stopped</div>}
-            {!item.streaming && actions.onKnowledgeSave && item.text.trim() && (
-              <div className="mt-1 text-sm">
+            {!item.streaming && actions.onKnowledgeSave && (item.savedToKnowledge || worthSaving(item.text)) && (
+              // Quiet until the pointer is on the reply (or the button has focus), so it doesn't add a line of clutter under every answer.
+              <div className={`mt-1 text-sm ${item.savedToKnowledge ? '' : 'reply-save'}`}>
                 {item.savedToKnowledge ? (
                   <span data-testid="knowledge-saved" style={{ color: 'var(--muted)' }}>
                     ✓ Saved to knowledge base
                   </span>
                 ) : (
-                  <button type="button" data-testid="knowledge-save" className="btn btn-quiet btn-sm -ml-3 opacity-70 hover:opacity-100" onClick={() => actions.onKnowledgeSave?.(item.id)}>
+                  <button type="button" data-testid="knowledge-save" className="btn btn-quiet btn-sm -ml-3" onClick={() => actions.onKnowledgeSave?.(item.id)}>
                     Save to knowledge base
                   </button>
                 )}

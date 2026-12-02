@@ -14,6 +14,7 @@ import { nameText, sanitize, wrapUntrusted } from '../untrusted.js';
 import { videoFormatOf } from '../video/play.js';
 import type { FileActions } from './actions.js';
 import type { FileCatalog } from './catalog.js';
+import { findCopies, type RecentFileResults } from './recent.js';
 import { createdText } from './search-tools.js';
 import { checkFileName, exists, type FileEntry, FilePathError, type FileRoots, KIND_TEXT, kindOf } from './roots.js';
 
@@ -33,6 +34,8 @@ export interface FileToolsOptions {
   videos?: boolean;
   /** F2: the file index, so file_info shows what it knows (description, keywords, tags, the date the file states). */
   index?: Pick<FileCatalog, 'get'> | undefined;
+  /** Files found by a listing with a query, for file_results. */
+  recent?: RecentFileResults | undefined;
 }
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -86,6 +89,12 @@ export function fileTools(o: FileToolsOptions): RegisteredTool[] {
           for (const e of entries.slice(0, MAX_LISTED)) {
             const k = e.isDir ? 'folder' : KIND_TEXT[await kindOf(e)];
             lines.push(`${e.display}  (${k}${e.isDir ? '' : `, ${sizeText(e.bytes)}`}, ${day(e.mtimeMs)})`);
+          }
+          // A listing by name is a search too: keep its files for follow-ups ("open the second one").
+          if (a.query && o.recent) {
+            const found = entries.filter((e) => !e.isDir).slice(0, MAX_LISTED);
+            const copies = await findCopies(found, async (p) => readFile((await o.roots.resolve(p, 'file')).path).catch(() => null));
+            o.recent.add({ source: 'list', at: Date.now(), paths: found.map((e) => e.path), onCard: 0, copies });
           }
           const more = entries.length > MAX_LISTED || truncated ? `\n(${entries.length > MAX_LISTED ? `${entries.length - MAX_LISTED} more` : 'more'} not shown; narrow it with a folder or query.)` : '';
           return { content: `In ${where}${a.query ? `, matching the query` : ''}:\n${wrap('files', lines.join('\n') + more, 20_000)}`, audit: { folder: folder?.path ?? null, count: entries.length } };

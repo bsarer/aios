@@ -407,12 +407,14 @@ export const ChatItem = z.discriminatedUnion('kind', [
           why: z.string(),
           /** A few words of the file's text around the match: plain text only. */
           snippet: z.string().optional(),
+          /** This file has the same bytes as row `sameAs` (1-based, an earlier row): a copy in another place. */
+          sameAs: z.int().min(1).max(5).optional(),
           /** Which viewer Open uses; no Open button without it. */
           open: z.enum(['attachment', 'document']).optional(),
           path: z.string(),
         }),
       )
-      .max(3),
+      .max(5),
     at: z.number(),
   }),
   z.strictObject({

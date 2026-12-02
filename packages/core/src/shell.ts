@@ -683,15 +683,18 @@ export class Shell {
     const up = this.o.updates;
     if (!up) return void this.agent.notice('info', 'Run `astra update` in a terminal to update Astra.');
     const r = await up.check();
+    this.o.audit.append({ kind: 'update', event: 'check', state: r.state });
+    // Nothing to do: one quiet line rather than a card.
+    if (r.state === 'current') {
+      this.updateCard = null;
+      return this.agent.notice('info', `Astra is up to date (${r.commit.slice(0, 7)} on ${r.branch}).`);
+    }
     const base = { kind: 'update' as const, id: `update-${randomUUID()}`, changes: [] as string[], more: 0, at: this.clock().getTime() };
     const card: Extract<ChatItem, { kind: 'update' }> =
       r.state === 'available'
         ? { ...base, state: 'available', headline: `A new version of Astra is ready: ${r.behind === 1 ? '1 change' : `${r.behind || 'new'} changes`} on ${r.branch}.`, changes: r.changes, more: Math.max(0, r.behind - r.changes.length), detail: 'Update opens a terminal that downloads, builds and installs it. It asks for your password to install, then restarts Astra. Your settings stay.' }
-        : r.state === 'current'
-          ? { ...base, state: 'current', headline: `Astra is up to date (${r.commit.slice(0, 7)} on ${r.branch}).` }
-          : { ...base, state: 'unavailable', headline: 'Astra can’t update itself from here.', detail: r.reason };
+        : { ...base, state: 'unavailable', headline: 'Astra can’t update itself from here.', detail: r.reason };
     this.updateCard = card.state === 'available' ? card : null;
-    this.o.audit.append({ kind: 'update', event: 'check', state: r.state });
     this.agent.post(card);
   }
 
@@ -723,20 +726,31 @@ export class Shell {
     // The first start with this record (a new install, or the update that added it) has nothing to compare.
     if (!before) return;
     const short = commit.slice(0, 7);
-    for (const item of this.o.store.recentItems()) {
-      if (item.kind !== 'update' || (item.state !== 'available' && item.state !== 'started')) continue;
-      const done: Extract<ChatItem, { kind: 'update' }> = { ...item, state: 'current', headline: `Updated: Astra is now running ${short}.`, detail: undefined };
-      this.o.store.saveItem(done);
-      this.broadcast({ type: 'patch', id: done.id, item: done });
-    }
     const r = await up.check().catch((): UpdateCheck => ({ state: 'unavailable', reason: '' }));
     this.o.audit.append({ kind: 'update', event: 'installed', state: r.state });
+    const newer = r.state === 'available' ? ` ${r.behind === 1 ? 'One newer change has' : `${r.behind || 'Newer'} changes have`} landed since; /update shows ${r.behind === 1 ? 'it' : 'them'}.` : '';
+    // The Update card that started it becomes the one line that says so; no second message.
+    let closed = 0;
+    for (const item of this.o.store.recentItems()) {
+      if (item.kind !== 'update' || (item.state !== 'available' && item.state !== 'started')) continue;
+      const done: Extract<ChatItem, { kind: 'update' }> = {
+        ...item,
+        state: 'current',
+        headline: r.state === 'current' ? `Updated: Astra is now running ${short}, the latest version.` : `Updated: Astra is now running ${short}.${newer}`,
+        detail: undefined,
+      };
+      this.o.store.saveItem(done);
+      this.broadcast({ type: 'patch', id: done.id, item: done });
+      closed++;
+    }
+    if (closed) return;
+    // Updated from a terminal, with no card: one quiet line.
     this.agent.notice(
       'info',
       r.state === 'current'
         ? `Astra is updated and running the latest version (${short} on ${r.branch}). Your settings, keys and data are unchanged.`
         : r.state === 'available'
-          ? `Astra is updated and running ${short}. ${r.behind === 1 ? 'One newer change has' : `${r.behind || 'Newer'} changes have`} landed since; /update shows ${r.behind === 1 ? 'it' : 'them'}.`
+          ? `Astra is updated and running ${short}.${newer}`
           : `Astra is updated and running ${short}. Your settings, keys and data are unchanged.`,
     );
   }

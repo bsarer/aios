@@ -42,6 +42,7 @@ import { FileCatalog } from './files/catalog.js';
 import { FactReader } from './files/facts.js';
 import { FileIndexer } from './files/indexer.js';
 import { fileSearchTools } from './files/search-tools.js';
+import { RecentFileResults } from './files/recent.js';
 import type { Embedder } from './files/meaning.js';
 import { resultRowItem } from './files/results.js';
 import { fileTools } from './files/tools.js';
@@ -393,8 +394,11 @@ async function main(): Promise<void> {
       onChanged: (c) => (c.op === 'renamed' ? void indexer?.renamed(c.from, c.to) : indexer?.soon()),
       ...(catalog ? { setTags: (path: string, tags: string[]) => catalog.setTags(path, tags) } : {}),
     });
+    // The files found lately, so "the other two" means the same files (file_results).
+    const recentFiles = catalog && indexer ? new RecentFileResults() : undefined;
     if (catalog && indexer) {
       const search = fileSearchTools({
+        recent: recentFiles,
         roots: fileRoots,
         catalog,
         indexer,
@@ -413,7 +417,7 @@ async function main(): Promise<void> {
           return `A card for the ${card.fileKind === 'word' ? 'Word' : 'Excel'} file is in the chat; the user opens it with its Open button. Say so in one line.`;
         }
       : undefined;
-    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, index: catalog, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
+    for (const t of fileTools({ roots: fileRoots, actions: fileActions, viewer: attachmentFiles, videos: config.video.enabled, index: catalog, recent: recentFiles, ...(showDocument ? { showDocument } : {}) })) tools.register(t);
   }
   for (const t of systemTools({ controls, actions: systemActions, extra: apps })) tools.register(t);
   const buildLog = new BuildLog(store);

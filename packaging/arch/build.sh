@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # R1: builds the Astra package from this checkout. Run it on Arch (Omarchy) as yourself:
 #   packaging/arch/build.sh -s         makes (-s installs what the build needs with pacman)
-#                                       astra-<version>-1-<arch>.pkg.tar.zst in packaging/arch/out
-#   sudo pacman -U packaging/arch/out/astra-*.pkg.tar.zst
+#                                       astra-desktop-<version>-1-<arch>.pkg.tar.zst in packaging/arch/out
+#   sudo pacman -U packaging/arch/out/astra-desktop-*.pkg.tar.zst
 # It packs the committed files (git archive), so commit first.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

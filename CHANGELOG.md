@@ -9,6 +9,7 @@ install with only `~/.config/aios` keeps its folders, service, keyring and port 
 
 - **MIT license** (`LICENSE`): Astra is open source; the package installs the license in `/usr/share/licenses/astra`.
 - **Arch package** (`packaging/arch`): installs the program in `/usr/lib/astra` with an `astra` command and a launcher entry; nothing in your home folder changes until `astra setup`.
+- **Package name `astra-desktop`** (2026-12-09): the AUR has an unrelated `astra`, and `yay -Syu` replaced Astra's package (then named `astra`) with it, removing `/usr/lib/astra`. The new name isn't in Arch or the AUR (CI checks), the package conflicts with the AUR's `astra`, and `astra update` removes a package still named `astra` before installing.
 - **`astra` command:** `astra` opens the chat; `setup`, `doctor`, `backup`, `restore FILE`, `calendar-login`, `uninstall [--purge]`, `version`.
 - **Own names:** `~/.config/astra`, `~/.local/share/astra`, `astra.service`, keyring service `astra`, and port 7780, so Astra and AI OS can live on one computer (on different accounts).
 - `install.sh` installs from source into `~/.local/share/astra/app`; restores put a backup back under the names it was made with.

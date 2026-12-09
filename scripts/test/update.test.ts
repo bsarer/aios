@@ -5,7 +5,7 @@ import { type UpdateSteps, noNewPrivileges, update, updateSteps } from '../src/u
 
 const available: UpdateCheck = { state: 'available', from: 'a'.repeat(40), to: 'b'.repeat(40), branch: 'origin/main', behind: 2, changes: ['Setup in a window', 'Voice'] };
 
-function steps(check: UpdateCheck, fail: string | null = null) {
+function steps(check: UpdateCheck, fail: string | null = null, oldInstalled = false) {
   const ran: string[] = [];
   const log: string[] = [];
   const s: UpdateSteps = {
@@ -13,9 +13,10 @@ function steps(check: UpdateCheck, fail: string | null = null) {
     run: (cmd, args) => {
       const line = [cmd, ...args].join(' ');
       ran.push(line);
+      if (line === 'pacman -Q astra') return oldInstalled && fail !== line ? 0 : 1;
       return fail && line.includes(fail) ? 1 : 0;
     },
-    built: () => ['PKGBUILD', 'astra-0.2.0.tar.gz', 'astra-0.2.0-1-x86_64.pkg.tar.zst'],
+    built: () => ['PKGBUILD', 'astra-0.2.0.tar.gz', 'astra-0.2.0-1-x86_64.pkg.tar.zst', 'astra-desktop-0.2.0-1-x86_64.pkg.tar.zst'],
     serviceInstalled: () => true,
     log: (l) => log.push(l),
   };
@@ -32,10 +33,25 @@ describe('astra update', () => {
       'sudo -v',
       '/home/j/astra-src/packaging/arch/build.sh -s',
       'sudo -v',
-      'sudo -n pacman -U --noconfirm /home/j/astra-src/packaging/arch/out/astra-0.2.0-1-x86_64.pkg.tar.zst',
+      'pacman -Q astra',
+      'sudo -n pacman -U --noconfirm /home/j/astra-src/packaging/arch/out/astra-desktop-0.2.0-1-x86_64.pkg.tar.zst',
       'systemctl --user restart astra.service',
     ]);
     expect(t.log.join('\n')).toContain('settings, keys and data are unchanged');
+  });
+
+  it('installs astra-desktop, removing a package still named astra first (the AUR has an unrelated astra)', async () => {
+    const t = steps(available, null, true);
+    expect(await update('/s', 'astra.service', t.s)).toBe(0);
+    expect(t.ran.filter((l) => l.includes('pacman'))).toEqual([
+      'pacman -Q astra',
+      'sudo -n pacman -Rdd --noconfirm astra',
+      'sudo -n pacman -U --noconfirm /s/packaging/arch/out/astra-desktop-0.2.0-1-x86_64.pkg.tar.zst',
+    ]);
+    const stuck = steps(available, '-Rdd', true);
+    expect(await update('/s', 'astra.service', stuck.s)).toBe(1);
+    expect(stuck.ran.some((l) => l.includes('pacman -U'))).toBe(false);
+    expect(stuck.log.join('\n')).toContain('old astra package');
   });
 
   it('--check and an up-to-date install run nothing', async () => {
@@ -70,7 +86,7 @@ describe('astra update', () => {
     expect(shown).toEqual([['Getting the new version', 'Building the update (a few minutes)', 'Installing it', 'Restarting Astra']]);
     expect(begun).toEqual([0, 1, 2, 3]);
     expect(asked).toEqual(['sudo -v', 'sudo -v']);
-    expect(t.ran.filter((l) => l.startsWith('sudo'))).toEqual(['sudo -n pacman -U --noconfirm /s/packaging/arch/out/astra-0.2.0-1-x86_64.pkg.tar.zst']);
+    expect(t.ran.filter((l) => l.startsWith('sudo'))).toEqual(['sudo -n pacman -U --noconfirm /s/packaging/arch/out/astra-desktop-0.2.0-1-x86_64.pkg.tar.zst']);
     expect(updateSteps(false).map((x) => x.label)).not.toContain('Restarting Astra');
   });
 

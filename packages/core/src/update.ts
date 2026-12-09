@@ -51,7 +51,7 @@ const subject = (s: string) => s.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().s
 
 /** Fetches the checkout's branch and compares it with what is installed. Changes nothing but git's remote refs. */
 export async function checkForUpdate(info: BuildInfo | null, git: Git, opts: { fetch?: boolean } = {}): Promise<UpdateCheck> {
-  if (!info) return { state: 'unavailable', reason: 'This copy of Astra wasn’t installed from the package, or the package was built before updates were added. Rebuild it once from your checkout: packaging/arch/build.sh -s, then sudo pacman -U packaging/arch/out/astra-*.pkg.tar.zst.' };
+  if (!info) return { state: 'unavailable', reason: 'This copy of Astra wasn’t installed from the package, or the package was built before updates were added. Rebuild it once from your checkout: packaging/arch/build.sh -s, then sudo pacman -U packaging/arch/out/astra-desktop-*.pkg.tar.zst.' };
   if (!(await git(['rev-parse', '--is-inside-work-tree'])).ok) return { state: 'unavailable', reason: `Astra was built in ${info.source}, which isn’t a git checkout any more. Clone it there again to update.` };
   const branch = (await git(['rev-parse', '--abbrev-ref', '@{u}'])).out;
   if (!branch) return { state: 'unavailable', reason: `The checkout in ${info.source} isn’t on a branch that follows GitHub. Run git checkout main there.` };

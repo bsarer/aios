@@ -16,8 +16,8 @@ a new install is Astra, in `~/.config/astra` and `~/.local/share/astra`, on port
 
 ```sh
 git clone https://github.com/bsarer/aios.git && cd aios
-packaging/arch/build.sh                         # makes packaging/arch/out/astra-<version>-1-<arch>.pkg.tar.zst
-sudo pacman -U packaging/arch/out/astra-*.pkg.tar.zst
+packaging/arch/build.sh                         # makes packaging/arch/out/astra-desktop-<version>-1-<arch>.pkg.tar.zst
+sudo pacman -U packaging/arch/out/astra-desktop-*.pkg.tar.zst
 astra                                           # the first time, opens setup in a window
 ```
 
@@ -32,6 +32,11 @@ nothing in your home folder changes until `astra setup`. Tagged releases also ca
 (CI builds it on every `v*` tag). After a `nodejs` major update, reinstall the package so its
 database module matches.
 
+The package is named `astra-desktop`, because the AUR has an unrelated package called `astra` (an
+AUR helper). Builds before 2026-12-09 were named `astra`, and `yay` "upgraded" them to that one,
+which removed `/usr/lib/astra` so Astra's service couldn't start. If that happened to you, rebuild
+and install: `pacman -U` asks to remove the other `astra`; answer yes.
+
 **Add-ons:** setup's Add-ons step installs what features need, or run `astra addons` to see them and `astra addons --voice --video --music --local` to install (one password). Voice builds whisper.cpp for you and runs it on this computer only.
 
 **Update:** type `/update` in the chat and press Update, or run `astra update` (`--check` only looks). It pulls the checkout the package was built in, builds, installs (sudo asks for your password) and restarts Astra; your settings, keys and data stay. **Stop:** `astra stop` closes the chat and stops Astra until you open it from the app menu, run `astra`, or log in again.
@@ -43,7 +48,7 @@ the newest release tag into `~/.local/share/astra/app` and runs setup; run it ag
 - **Check:** `astra doctor` (or `/doctor` in the chat; `pnpm doctor` in a checkout) checks the config, the service and the Node it points at, the chat page, the `astra.lua` line in `hyprland.lua`, that the service sees the desktop session, the `omarchy-*` commands Astra uses, the AI button on the top bar and that each keyring secret is stored (never shown). Each problem comes with a one-line fix. Run it after every Omarchy update; most fixes are `astra setup --kiosk`.
 - **Back up:** `astra backup` stops the service for a moment and writes `~/astra-backup-<date>.tar.gz` (readable only by you) with the config and memory and the data folder (database, audit log, built apps), without an installed copy, the chat's browser profile or caches. **Keyring secrets are never in it**, and it holds your mail cache and memory: keep it private. An AI OS install writes `~/aios-backup-<date>.tar.gz`.
 - **Restore:** `astra restore <file>` (or `./install.sh --restore <file>`) checks every entry first (only plain files and folders inside the app's own folders), moves what is there now to `*.before-restore-<date>` instead of deleting it, and unpacks. An AI OS backup goes back as AI OS, an Astra one as Astra. Then `astra setup` asks for the secrets again; `astra doctor` says which are missing.
-- **Uninstall:** `astra uninstall` removes the service, kiosk and stored secrets and asks about the config; `--purge` also deletes the config, memory and data after one question. `sudo pacman -R astra` removes the program.
+- **Uninstall:** `astra uninstall` removes the service, kiosk and stored secrets and asks about the config; `--purge` also deletes the config, memory and data after one question. `sudo pacman -R astra-desktop` removes the program.
 
 ## Mail
 

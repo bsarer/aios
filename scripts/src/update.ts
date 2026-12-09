@@ -41,6 +41,11 @@ export function updateSteps(restart: boolean): StepDef[] {
   ];
 }
 
+/** The package build.sh makes (astra-desktop, a name the AUR doesn't have; see PKGBUILD). */
+export const PACKAGE_FILE = /^astra-desktop-[^/]+\.pkg\.tar\.zst$/;
+/** The name Astra's package had before; an AUR helper replaced it with the AUR's unrelated astra. */
+const OLD_PACKAGE = 'astra';
+
 /** Returns the exit code. Stops at the first step that fails and says what to do. */
 export async function update(source: string, service: string, s: UpdateSteps, opts: { check?: boolean } = {}): Promise<number> {
   const r = await s.check();
@@ -81,15 +86,25 @@ export async function update(source: string, service: string, s: UpdateSteps, op
     s.log('The build failed; the installed version is unchanged.');
     return 1;
   }
-  const pkg = s.built(out).filter((f) => /^astra-[^/]+\.pkg\.tar\.zst$/.test(f)).sort().at(-1);
+  const pkg = s.built(out).filter((f) => PACKAGE_FILE.test(f)).sort().at(-1);
   if (!pkg) {
     s.log(`The build finished but no package is in ${out}.`);
     return 1;
   }
   s.begin?.(2);
   // A long build can outlast sudo's few minutes; this asks again only then.
-  if ((await ask('Your password again, please (the build took a while):', 'sudo', ['-v'])) !== 0 || (await s.run('sudo', ['-n', 'pacman', '-U', '--noconfirm', join(out, pkg)])) !== 0) {
+  if ((await ask('Your password again, please (the build took a while):', 'sudo', ['-v'])) !== 0) {
     s.log('Installing failed; the installed version is unchanged.');
+    return 1;
+  }
+  // Builds before 2026-12-09 were a package named astra, which the AUR's unrelated astra
+  // conflicts with; pacman --noconfirm won't swap a conflicting package, so remove it first.
+  if ((await s.run('pacman', ['-Q', OLD_PACKAGE])) === 0 && (await s.run('sudo', ['-n', 'pacman', '-Rdd', '--noconfirm', OLD_PACKAGE])) !== 0) {
+    s.log(`Couldn't remove the old ${OLD_PACKAGE} package; the installed version is unchanged.`);
+    return 1;
+  }
+  if ((await s.run('sudo', ['-n', 'pacman', '-U', '--noconfirm', join(out, pkg)])) !== 0) {
+    s.log(`Installing failed. Install it yourself with: sudo pacman -U ${join(out, pkg)}`);
     return 1;
   }
   if (restart) {

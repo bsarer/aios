@@ -5,7 +5,7 @@
  *   --purge   also delete the config, memory and data folders (database, audit log, built apps)
  *   --yes     with --purge, don't ask first
  *
- * The program itself (the Arch package, or a source checkout) stays; `sudo pacman -R astra`
+ * The program itself (the Arch package, or a source checkout) stays; `sudo pacman -R astra-desktop`
  * removes the package. An installed copy inside the data folder (install.sh) is kept.
  */
 import { execFile } from 'node:child_process';

@@ -5,13 +5,19 @@
 # It installs the program only: /usr/lib/astra, the `astra` command, a launcher and an icon.
 # Nothing in your home folder changes until you run `astra setup` (or open Astra from the app
 # launcher), which asks before it adds the service, the kiosk and the top bar button.
-pkgname=astra
+# The package is astra-desktop, not astra: the AUR has an unrelated "astra" (an AUR helper), and
+# yay upgraded our local astra 0.2.0 to its astra 1.0.0 on 2026-12-08, which removed /usr/lib/astra.
+# A name the AUR doesn't have keeps AUR helpers from ever "upgrading" it. The program is still
+# /usr/lib/astra and the `astra` command; it conflicts with the AUR package, which owns /usr/bin/astra too.
+pkgname=astra-desktop
+_name=astra
 pkgver=0.2.0
 pkgrel=1
 pkgdesc='A chat that works with your mail, calendar, files and apps, for Omarchy'
 arch=('x86_64' 'aarch64')
 url='https://github.com/bsarer/aios'
 license=('MIT')
+conflicts=('astra')
 # nodejs runs it; libsecret (secret-tool) keeps the keys; chromium shows the chat; jq, curl and
 # hyprland are what the kiosk launcher and window rules use. The rest are the programs the chat's
 # own features call (Omarchy has them; listed so Astra never finds one missing): notify-send
@@ -32,24 +38,24 @@ optdepends=(
 )
 # Built JavaScript and a native module with its own build ids; stripping only saves a little.
 options=('!strip' '!debug')
-source=("$pkgname-$pkgver.tar.gz")
+source=("$_name-$pkgver.tar.gz")
 sha256sums=('SKIP')
 
 build() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/$_name-$pkgver"
   # All dependencies: core and the scripts run TypeScript through tsx at runtime.
   pnpm install --frozen-lockfile --config.confirmModulesPurge=false
   pnpm --filter @aios/ui build
 }
 
 check() {
-  cd "$srcdir/$pkgname-$pkgver"
+  cd "$srcdir/$_name-$pkgver"
   pnpm typecheck
 }
 
 package() {
-  cd "$srcdir/$pkgname-$pkgver"
-  local lib="$pkgdir/usr/lib/$pkgname"
+  cd "$srcdir/$_name-$pkgver"
+  local lib="$pkgdir/usr/lib/$_name"
   install -d "$lib"
   cp -a package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json install.sh node_modules "$lib/"
   install -d "$lib/packages"
@@ -62,7 +68,7 @@ package() {
   install -Dm755 packaging/arch/astra "$pkgdir/usr/bin/astra"
   install -Dm644 packaging/arch/astra.desktop "$pkgdir/usr/share/applications/astra.desktop"
   install -Dm644 packaging/arch/astra.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/astra.svg"
-  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$pkgname/CHANGELOG.md"
+  install -Dm644 CHANGELOG.md "$pkgdir/usr/share/doc/$_name/CHANGELOG.md"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   # U1: which commit and checkout this was built from (build.sh), for astra update.
   [[ -f BUILD_INFO.json ]] && install -Dm644 BUILD_INFO.json "$lib/BUILD_INFO.json"

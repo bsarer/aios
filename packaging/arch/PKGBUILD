@@ -17,6 +17,7 @@ pkgdesc='A chat that works with your mail, calendar, files and apps, for Omarchy
 arch=('x86_64' 'aarch64')
 url='https://github.com/bsarer/aios'
 license=('MIT')
+conflicts=('astra')
 # nodejs runs it; libsecret (secret-tool) keeps the keys; chromium shows the chat; jq, curl and
 # hyprland are what the kiosk launcher and window rules use. The rest are the programs the chat's
 # own features call (Omarchy has them; listed so Astra never finds one missing): notify-send

@@ -16,7 +16,7 @@ import { AppLink, linkKey, linkToken } from './apps/link.js';
 import { appTools, buildAppTool, buildStatusTool, builtAppOpener, offerBuild } from './apps/tools.js';
 import { UnseenFlag, unseenPath } from './apps/bar.js';
 import { formatChecks, realDoctorProbes, runDoctor } from './doctor.js';
-import { openSettingsWindow } from './settings.js';
+import { openSettingsWindow, settingsArgs } from './settings.js';
 import { checkForUpdate, openUpdateTerminal, readBuildInfo, realGit } from './update.js';
 import { kioskPaths } from './kiosk-paths.js';
 import { ChatWindow } from './apps/window.js';
@@ -56,6 +56,7 @@ import { createPageFetcher } from './web/read.js';
 import { webTools } from './web/tools.js';
 import { appLoginRef, readLogin, storedLoginProvider, type AppLogin } from './mcp/auth.js';
 import { astraVersion, sdkConnector } from './mcp/client.js';
+import { appConnectTool } from './mcp/connect-tool.js';
 import { createAppFetch } from './mcp/fetch.js';
 import { McpApps } from './mcp/service.js';
 import { createMusicPlayer, describeNowPlaying } from './music/player.js';
@@ -346,6 +347,8 @@ async function main(): Promise<void> {
       : undefined;
   // Each app's failure is kept in its status (/apps); start never rejects.
   void mcpApps?.start();
+  // MCP3: the chat can offer a card that opens Settings on Connections; it never connects by itself.
+  if (config.mcp.enabled) tools.register(appConnectTool({ offer: (t, u) => shell?.offerAppConnect(t, u) ?? null, userName: config.user.name }));
   // MU1: Spotify (or any MPRIS player) through playerctl. music_control is device tier, so it shares open_app's confirm card.
   const musicPlayer = config.music.enabled ? createMusicPlayer(runCommand, config.music.players) : undefined;
   if (musicPlayer) apps.push(...musicTools({ player: musicPlayer }));
@@ -808,7 +811,7 @@ async function main(): Promise<void> {
       open: () => openUpdateTerminal(),
       installed: () => readBuildInfo(join(here, '..', '..', '..'))?.commit ?? null,
     },
-    settings: { open: () => openSettingsWindow() },
+    settings: { open: (o) => openSettingsWindow(process.env, undefined, undefined, undefined, settingsArgs(o)) },
     openBuiltApp: builtAppOpener({ actions: systemActions, launch, window: chatWindow, audit, notice: (text) => shell?.agent.notice('warning', text) }),
     onResume: () => void pipeline.run(),
     onIgnoreMail: (id) => mailState.markIgnored(id),

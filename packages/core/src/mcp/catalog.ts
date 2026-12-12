@@ -28,6 +28,8 @@ export interface CatalogApp {
   interests: AppInterest[];
   /** Other words people use for it, lower case. */
   aliases: string[];
+  /** Other product names that mean this app (Jira for Atlassian), lower case: these count as naming it. */
+  brands?: string[];
   /** The first letter and colour of its tile in Settings (no logos: they are the apps' marks). */
   tile: { letter: string; color: string };
   source: string;
@@ -71,6 +73,7 @@ export const APP_CATALOG: readonly CatalogApp[] = [
     blurb: 'Search your Jira issues and Confluence pages (Atlassian).',
     interests: ['projects', 'notes'],
     aliases: ['jira', 'confluence', 'atlassian', 'tickets'],
+    brands: ['jira', 'confluence'],
     tile: { letter: 'A', color: '#1868db' },
     source: 'https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/',
   },
@@ -91,6 +94,7 @@ export const APP_CATALOG: readonly CatalogApp[] = [
     blurb: 'Look up AI models, datasets and papers.',
     interests: ['code'],
     aliases: ['hugging face', 'huggingface', 'models', 'datasets'],
+    brands: ['hugging face'],
     tile: { letter: 'H', color: '#d9a400' },
     source: 'https://huggingface.co/docs/hub/agents-mcp',
   },
@@ -118,10 +122,13 @@ const words = (s: string) =>
     .split(/\s+/)
     .filter(Boolean);
 
+/** The words that name an app: its id, its name and its other product names. */
+const appNames = (a: CatalogApp) => [a.id, a.name.toLowerCase(), ...(a.brands ?? [])];
+
 /** The catalog app the user named (by its name or id), or undefined. Aliases that are common words don't count. */
 export function namedApp(text: string): CatalogApp | undefined {
   const t = ` ${words(text).join(' ')} `;
-  return APP_CATALOG.find((a) => [a.id, a.name.toLowerCase(), ...a.aliases.filter((x) => x === a.id || x === a.name.toLowerCase() || x.replace(/\s/g, '') === a.id)].some((n) => t.includes(` ${n} `)));
+  return APP_CATALOG.find((a) => appNames(a).some((n) => t.includes(` ${n} `)));
 }
 
 export interface Suggestion {
@@ -144,7 +151,7 @@ export function suggestApps(o: { interests: readonly string[]; text?: string; li
     seen.add(app.id);
     out.push({ app, why });
   };
-  for (const app of APP_CATALOG) if ([app.id, app.name.toLowerCase()].some((n) => said.includes(` ${n} `))) add(app, 'You named it');
+  for (const app of APP_CATALOG) if (appNames(app).some((n) => said.includes(` ${n} `))) add(app, 'You named it');
   for (const app of APP_CATALOG) {
     const interest = APP_INTERESTS.find((i) => o.interests.includes(i.id) && app.interests.includes(i.id));
     if (interest) add(app, interest.label);

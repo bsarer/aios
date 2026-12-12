@@ -97,6 +97,11 @@ export class McpApps {
     }
   }
 
+  /** MCP3: whether config has this app (for the chat's Connect card). */
+  connected(id: string): boolean {
+    return this.o.apps.some((a) => a.id === id);
+  }
+
   apps(): AppStatus[] {
     return this.o.apps.map((a) => this.status.get(a.id)!);
   }

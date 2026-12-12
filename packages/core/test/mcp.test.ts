@@ -312,7 +312,8 @@ describe('config and /apps (MCP1)', () => {
   });
 
   it('/apps and /connections are commands handled in code', () => {
-    expect(parseCommand('/apps')).toEqual({ name: 'apps' });
-    expect(parseCommand('/connections')).toEqual({ name: 'apps' });
+    expect(parseCommand('/apps')).toEqual({ name: 'apps', text: '' });
+    expect(parseCommand('/apps connect Notion')).toEqual({ name: 'apps', text: 'connect Notion' });
+    expect(parseCommand('/connections')).toEqual({ name: 'apps', text: '' });
   });
 });

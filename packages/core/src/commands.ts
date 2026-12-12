@@ -19,7 +19,7 @@ export type Command =
   | { name: 'play'; text: string }
   | { name: 'music'; text: string }
   | { name: 'signal' }
-  | { name: 'apps' }
+  | { name: 'apps'; text: string }
   | { name: 'web'; text: string }
   | { name: 'todos' }
   | { name: 'routines'; text: string }
@@ -82,7 +82,7 @@ export function parseCommand(text: string): Command | null {
       return { name: 'signal' };
     case 'apps':
     case 'connections':
-      return { name: 'apps' };
+      return { name: 'apps', text: rest.join(' ') };
     case 'web':
       return { name: 'web', text: rest.join(' ') };
     case 'todos':
@@ -145,7 +145,7 @@ export const HELP_TEXT = [
   '/web <link or words>  open a link, or search the web for the words, in Chromium',
   '/music [pause | play | next | previous]  say what is playing in Spotify (or another player), or pause, play or skip it',
   '/signal  whether Signal is connected, and how many messages are unread',
-  '/apps    the online apps Astra reads from, and whether each one answers',
+  '/apps    the online apps Astra reads from, and whether each one answers; /apps connect notion offers to connect one',
   '/checkup show disk, memory and processor now, and suggest files and windows to tidy up',
   '/doctor  check the install: service, kiosk, Omarchy commands, top bar button, keyring',
   '/update  look for a new version of Astra; Update installs it in a terminal',

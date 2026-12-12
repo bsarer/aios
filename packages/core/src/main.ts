@@ -54,6 +54,7 @@ import { pickVideo, videoTools } from './video/tools.js';
 import { BROWSER_NAME, createBrowserOpener } from './web/open.js';
 import { createPageFetcher } from './web/read.js';
 import { webTools } from './web/tools.js';
+import { appLoginRef, readLogin, storedLoginProvider, type AppLogin } from './mcp/auth.js';
 import { astraVersion, sdkConnector } from './mcp/client.js';
 import { createAppFetch } from './mcp/fetch.js';
 import { McpApps } from './mcp/service.js';
@@ -318,11 +319,25 @@ async function main(): Promise<void> {
   // MCP1: online apps through MCP, by web address only; only the tools listed under each app's
   // `read` are offered, as read tier, and what they return counts like email. Started in the
   // background so a slow app never holds up the start.
+  // MCP3: an app that signs in uses the login Settings kept in the keyring; a refreshed one is
+  // written back there. aios-core never opens a sign-in page itself.
+  const appLogins = new Map<string, AppLogin>();
+  if (config.mcp.enabled) {
+    for (const a of config.mcp.apps.filter((x) => x.signIn)) {
+      const l = readLogin((await keyring.get(appLoginRef(a.id)).catch(() => null))?.reveal());
+      if (l) appLogins.set(a.id, l);
+    }
+  }
   const mcpApps =
     config.mcp.enabled && config.mcp.apps.length
       ? new McpApps({
           apps: config.mcp.apps,
-          connect: sdkConnector({ fetch: createAppFetch({ maxBytes: config.mcp.maxBytes }), version: astraVersion(join(here, '..', '..', '..')), timeoutMs: config.mcp.timeoutSeconds * 1000 }),
+          connect: sdkConnector({ fetch: createAppFetch({ maxBytes: config.mcp.maxBytes }), version: astraVersion(join(here, '..', '..', '..')), timeoutMs: config.mcp.timeoutSeconds * 1000,
+            login: (app) => {
+              const l = appLogins.get(app.id);
+              return l ? storedLoginProvider(l, (next) => keyring.set(appLoginRef(app.id), JSON.stringify(next))) : undefined;
+            },
+          }),
           registry: tools,
           audit,
           maxChars: config.mcp.maxChars,

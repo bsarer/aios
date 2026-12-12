@@ -91,7 +91,7 @@ const pretendDns = async (host: string) => (host === 'notes.example' ? [{ addres
 const testFetch = (maxBytes = 100_000) => createAppFetch({ maxBytes, resolve: pretendDns, allowAddresses: ['127.0.0.1'], allowHttp: true });
 
 function notes(read: string[]): McpAppConfig {
-  return { id: 'notes', name: 'Notes', url: `http://notes.example:${port}/mcp`, read };
+  return { id: 'notes', name: 'Notes', url: `http://notes.example:${port}/mcp`, read, signIn: false };
 }
 
 async function connected(read: string[], maxBytes?: number) {
@@ -240,7 +240,7 @@ describe('where Astra connects (MCP1)', () => {
     const audit = new AuditLog(auditPath);
     const registry = new ToolRegistry(audit);
     const apps = new McpApps({
-      apps: [{ id: 'gone', name: 'Gone', url: 'https://gone.example/mcp', read: ['search'] }],
+      apps: [{ id: 'gone', name: 'Gone', url: 'https://gone.example/mcp', read: ['search'], signIn: false }],
       connect: sdkConnector({ fetch: createAppFetch({ maxBytes: 10_000, resolve: pretendDns }), version: '0.2.0', timeoutMs: 3000 }),
       registry,
       audit,
@@ -266,7 +266,7 @@ describe('when an app changes its tools (MCP1)', () => {
     const list = { tools: [tool('search'), tool('list')] };
     const audit = new AuditLog(auditPath);
     const registry = new ToolRegistry(audit);
-    const apps = new McpApps({ apps: [{ id: 'notes', name: 'Notes', url: 'https://notes.example/mcp', read: ['search', 'list', 'archive'] }], connect: () => changing(list), registry, audit, maxChars: 4000, timeoutMs: 1000 });
+    const apps = new McpApps({ apps: [{ id: 'notes', name: 'Notes', url: 'https://notes.example/mcp', read: ['search', 'list', 'archive'], signIn: false }], connect: () => changing(list), registry, audit, maxChars: 4000, timeoutMs: 1000 });
     await apps.refresh();
     expect(registry.specs().map((t) => t.name).sort()).toEqual(['mcp_notes_list', 'mcp_notes_search']);
     // A new tool the user didn't list never appears; a listed one that now changes things goes.
@@ -290,19 +290,19 @@ describe("an app's input description (MCP1)", () => {
   });
 
   it('gives every tool read tier and untrusted output, whatever the app says', () => {
-    const r = appTools([{ name: 'search', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], { app: { id: 'notes', name: 'Notes', url: 'https://n.example/', read: ['search'] }, maxChars: 1000, call: async () => ({ isError: false, texts: [], skipped: 0 }) });
+    const r = appTools([{ name: 'search', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } }], { app: { id: 'notes', name: 'Notes', url: 'https://n.example/', read: ['search'], signIn: false }, maxChars: 1000, call: async () => ({ isError: false, texts: [], skipped: 0 }) });
     expect(r.tools.map((t) => [t.def.tier, t.untrustedOutput])).toEqual([['read', true]]);
   });
 });
 
 describe('config and /apps (MCP1)', () => {
   it('accepts apps by https address only, with their own short ids', () => {
-    expect(McpConfig.parse({ apps: [{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search'] }] }).apps).toHaveLength(1);
+    expect(McpConfig.parse({ apps: [{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search'], signIn: false }] }).apps).toHaveLength(1);
     for (const bad of [
       { id: 'notion', name: 'Notion', url: 'http://mcp.notion.com/mcp' },
       { id: 'Notion!', name: 'Notion', url: 'https://mcp.notion.com/mcp' },
       { id: 'notion', name: '<b>Notion</b>', url: 'https://mcp.notion.com/mcp' },
-      { id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search; rm -rf'] },
+      { id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search; rm -rf'], signIn: false },
     ]) {
       expect(McpConfig.safeParse({ apps: [bad] }).success, JSON.stringify(bad)).toBe(false);
     }

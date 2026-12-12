@@ -10,12 +10,13 @@ import type { McpAppConfig } from '@aios/shared';
 import type { AuditLog } from '../audit.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import type { AppConnection, ConnectApp } from './client.js';
+import { isSignInError } from './auth.js';
 import { appText, appTools } from './tools.js';
 
 export interface AppStatus {
   id: string;
   name: string;
-  state: 'starting' | 'connected' | 'unreachable';
+  state: 'starting' | 'connected' | 'unreachable' | 'signin';
   /** Astra's names of the tools offered to the chat. */
   offered: string[];
   /** The app's names of the tools offered, for /apps. */
@@ -85,7 +86,9 @@ export class McpApps {
       const reading = app.read.filter((n) => !r.refused.some((x) => x.tool === n) && !r.missing.includes(n));
       next = { id: app.id, name: app.name, state: 'connected', offered, reading, refused: r.refused, missing: r.missing, unlisted: r.unlisted, checkedAt: this.clock() };
     } catch (err) {
-      next = { ...before, state: 'unreachable', offered: [], reading: [], error: appText((err as Error).message.split('\n')[0] ?? 'no answer', 160), checkedAt: this.clock() };
+      // MCP3: an app whose login ran out offers nothing until the user signs in again in Settings.
+      if (isSignInError(err)) next = { ...before, state: 'signin', offered: [], reading: [], error: 'it asks you to sign in again', checkedAt: this.clock() };
+      else next = { ...before, state: 'unreachable', offered: [], reading: [], error: appText((err as Error).message.split('\n')[0] ?? 'no answer', 160), checkedAt: this.clock() };
     }
     for (const name of before.offered) if (!next.offered.includes(name)) this.o.registry.unregister(name);
     this.status.set(app.id, next);
@@ -100,9 +103,10 @@ export class McpApps {
 
   /** /apps: written by code from config and the status above; the app's own words never appear. */
   text(): string {
-    if (!this.o.apps.length) return 'No online apps are connected. Add one under [mcp] in your config (Settings will do this soon).';
+    if (!this.o.apps.length) return 'No online apps are connected. Connect one in Settings (the gear, then Connections), or type /apps connect and the app’s name, for example /apps connect notion.';
     const lines = this.apps().map((s) => {
       if (s.state === 'starting') return `- ${s.name}: connecting…`;
+      if (s.state === 'signin') return `- ${s.name}: asks you to sign in again. Open Settings, then Connections, and press Connect beside it.`;
       if (s.state === 'unreachable') return `- ${s.name}: can't be reached (${s.error ?? 'no answer'}). Astra tries again every few minutes.`;
       const parts = [s.reading.length ? `reads with ${s.reading.join(', ')}` : 'nothing to read with yet'];
       for (const r of s.refused) parts.push(`${r.tool} is off: ${r.why}`);
@@ -110,6 +114,6 @@ export class McpApps {
       if (s.unlisted) parts.push(`${s.unlisted} other ${s.unlisted === 1 ? 'thing it can do is' : 'things it can do are'} off`);
       return `- ${s.name}: connected; ${parts.join('; ')}.`;
     });
-    return `Connected apps:\n${lines.join('\n')}\nAstra only reads from these apps for now, and treats what they send like an email. Apps are added and changed only in your config.`;
+    return `Connected apps:\n${lines.join('\n')}\nAstra only reads from these apps for now, and treats what they send like an email. Apps are connected, changed and removed in Settings (Connections).`;
   }
 }

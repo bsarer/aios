@@ -5,7 +5,7 @@
  * nothing back: no sampling (the app can't use Astra's model), no roots, no elicitation, and an
  * app's request for more input ends the call instead of being answered.
  */
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { Client, type OAuthClientProvider, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { McpAppConfig } from '@aios/shared';
@@ -41,8 +41,17 @@ export type ConnectApp = (app: McpAppConfig) => AppConnection;
 /** At most this many pages of tools are listed from one app. */
 const MAX_TOOL_PAGES = 5;
 
-export function sdkConnector(o: { fetch: AppFetch; version: string; timeoutMs: number }): ConnectApp {
+export interface ConnectorOptions {
+  fetch: AppFetch;
+  version: string;
+  timeoutMs: number;
+  /** MCP3: the stored login for an app that signs in (mcp/auth.ts storedLoginProvider); none for one that doesn't. */
+  login?: (app: McpAppConfig) => OAuthClientProvider | undefined;
+}
+
+export function sdkConnector(o: ConnectorOptions): ConnectApp {
   return (app) => {
+    const authProvider = app.signIn ? o.login?.(app) : undefined;
     let client: Client | null = null;
     let connecting: Promise<Client> | null = null;
 
@@ -57,7 +66,11 @@ export function sdkConnector(o: { fetch: AppFetch; version: string; timeoutMs: n
             inputRequired: { autoFulfill: false },
           },
         );
-        const transport = new StreamableHTTPClientTransport(new URL(app.url), { fetch: o.fetch, redirectPolicy: 'same-origin' });
+        const transport = new StreamableHTTPClientTransport(new URL(app.url), {
+          fetch: o.fetch,
+          redirectPolicy: 'same-origin',
+          ...(authProvider ? { authProvider } : {}),
+        });
         await c.connect(transport, { signal, timeout: o.timeoutMs });
         client = c;
         return c;

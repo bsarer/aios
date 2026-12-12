@@ -95,3 +95,8 @@ export { type Evidence as KnowledgeEvidence, type Fact as KnowledgeFact, type Fa
 export * from './knowledge/evidence.js';
 export * from './wallpaper.js';
 export * from './frames.js';
+export * from './mcp/auth.js';
+export * from './mcp/catalog.js';
+export { type AppFetch, AppAddressError, checkAppAddress, createAppFetch } from './mcp/fetch.js';
+export { astraVersion } from './mcp/client.js';
+export * from './mcp/settings.js';

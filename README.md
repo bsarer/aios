@@ -249,19 +249,26 @@ Settings: `[web]` `enabled` (default true), `browser` (default `"chromium"`), `s
 
 Astra can read from online apps you use, such as Notion, Linear or Todoist, through MCP (the Model Context Protocol most apps now offer for AI assistants). This first step only reads, and only from apps reached by a web address: nothing is installed or run on this computer.
 
-Add an app under `[mcp]` in your config (Settings will do this, with suggestions from what you use, in a later step):
+**Connecting an app** happens in Settings: open the gear (or `astra settings --connections`), go to **Connections**, tick what you'd like help with (notes, tasks, projects, code, design) or say it in your own words, and press **Connect** beside a suggested app. The app's own sign-in page opens in your browser (where you are probably already signed in); once you allow Astra, the window lists what the app can do. Tools that only read start on and can be turned off; tools that change things stay off for now. Press **Save** and Astra restarts with the app. From the chat, "connect Notion" or `/apps connect notion` shows a card whose button opens Settings on that app; nothing is connected from the chat itself.
+
+The suggested apps (Notion, Linear, Todoist, Jira and Confluence, Canva, Hugging Face, DeepWiki) are listed in `packages/core/src/mcp/catalog.ts`, each with its official MCP address. Any other app can be added under **Add an app by its web address** (its MCP address from the app's help pages, https only). Apps that make every client register by hand first (Asana, GitHub, Figma) can't sign in this way yet.
+
+Signing in uses MCP's standard sign-in (OAuth 2.1 with PKCE, Astra registering itself with the app): the browser comes back to a one-time address on 127.0.0.1 that only accepts the sign-in Astra started. The login (the app's tokens) is kept only in your keyring, as `mcp-<app>`; it is never in the config file, a log or the Settings page. Astra refreshes it by itself; when an app wants you to sign in again, `/apps` says so and the app offers nothing until you press Connect in Settings again. Removing an app deletes its login.
+
+The config file still works, and is what Settings writes:
 
 ```toml
 [[mcp.apps]]
 id = "notion"                        # a short lowercase word; the app's tools are named mcp_notion_…
 name = "Notion"
-url = "https://mcp.example.com/mcp"  # the app's MCP address, https only
+url = "https://mcp.notion.com/mcp"   # the app's MCP address, https only
 read = ["search", "fetch"]           # the app's tools that only read; nothing else is offered
+signIn = true                        # set by Settings when the app asked for a sign-in
 ```
 
 Astra offers the chat only the tools you list under `read`, and only while the app itself doesn't say they change things; everything else the app can do stays off, including anything it adds later. What an app returns is outside text (the app, and anyone who can write in it, chose the words), so it reaches the model only inside `<untrusted>` tags and counts like an email: while it is in view, Astra can't change settings, write memory or send anything, and pictures and files in the answer are left out. Astra connects only to public addresses over https (never this computer or your local network), follows no redirects to other sites, reads at most 2 MB of an answer and offers the app nothing back (no use of Astra's AI, no questions to you). The audit log keeps the app, the tool and sizes, never what was asked or answered. `/apps` shows each app, whether it answers and which tools are on.
 
-Apps that need a sign-in, and changing things in an app (always on a card you click), come in the next steps.
+Changing things in an app (always on a card you click) comes in the next step.
 
 Settings: `[mcp]` `enabled` (default true), `apps` (none to start), `timeoutSeconds` (default 20), `maxBytes` (default 2000000), `maxChars` (default 12000, the most of one answer the AI gets).
 

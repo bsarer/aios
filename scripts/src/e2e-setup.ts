@@ -228,11 +228,13 @@ async function main(): Promise<void> {
     await page.click('button.chip:has-text("Notes and docs")');
     await page.waitForSelector('.app:has-text("Notion") button:has-text("Connect")');
     check(true, 'ticking what you use suggests apps');
+    if (shots) await page.screenshot({ path: join(shots, 'settings-connections-suggest.png'), fullPage: true });
     await page.click('.app:has-text("Notion") button:has-text("Connect")');
     await page.waitForSelector('text=Finish signing in on the page that opened in your browser.');
     check(true, 'Connect asks you to finish signing in in your browser');
     await page.waitForSelector('#tool-notion-search');
     check((await page.isChecked('#tool-notion-search')) && (await page.isDisabled('#tool-notion-create_page')) && !(await page.isChecked('#tool-notion-create_page')), 'reading is on, and a tool that changes things stays off');
+    if (shots) await page.screenshot({ path: join(shots, 'settings-connections-connected.png'), fullPage: true });
     check((await page.locator('#injected').count()) === 0 && (await page.textContent('main'))?.includes('<img src=x id=injected>'), 'the app’s words are shown as plain text');
     check(!(await page.textContent('main'))?.includes('e2e-token'), 'the login never reaches the page');
     await next(page);

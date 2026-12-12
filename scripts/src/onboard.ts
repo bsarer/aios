@@ -10,7 +10,7 @@ import { chmod, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { FramePickFile, Keyring, Wallpaper, dataDir } from '@aios/core';
+import { FramePickFile, Keyring, Wallpaper, astraVersion, checkAppForSettings, createAppFetch, dataDir, signInToApp } from '@aios/core';
 import { type AiosConfig, APP_NAME, configDir, parseConfig, serializeConfig } from '@aios/shared';
 import providers from '../providers.json' with { type: 'json' };
 import { installKiosk, kioskPaths } from './kiosk.js';
@@ -72,6 +72,32 @@ function openWindow(url: string, profile: string): ChildProcess | null {
   return spawn(browser, [`--user-data-dir=${profile}`, `--class=${SETUP_WINDOW_CLASS}`, '--no-first-run', '--no-default-browser-check', `--app=${url}`], { stdio: 'ignore' });
 }
 
+/**
+ * MCP3: `--connections` opens the Connections step; `--connect=<id>` (the chat's Connect card)
+ * also starts connecting that app. Anything else is ignored (the astra command passes only these).
+ */
+export function startFrom(argv: string[]): SetupDeps['start'] {
+  for (const a of argv) {
+    if (a === '--connections') return { step: 'connections' };
+    const m = /^--connect=([a-z][a-z0-9]{0,15})$/.exec(a);
+    if (m) return { step: 'connections', app: m[1]! };
+  }
+  return undefined;
+}
+
+/** The app's sign-in page, in the person's own browser (where they are already signed in). Only an https address, as one argument. */
+function openInBrowser(page: URL): Promise<void> {
+  if (page.protocol !== 'https:') return Promise.reject(new Error('the sign-in page isn’t on https'));
+  return new Promise((resolve, reject) => {
+    const child = spawn('xdg-open', [page.href], { stdio: 'ignore', detached: true });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
 export async function runSetupWindow(): Promise<void> {
   const keyring = new Keyring();
   if (!(await keyring.available())) throw new Error('secret-tool not found; install libsecret first (`sudo pacman -S libsecret`)');
@@ -83,13 +109,13 @@ export async function runSetupWindow(): Promise<void> {
     return;
   }
   try {
-    await runWindow(keyring);
+    await runWindow(keyring, startFrom(process.argv.slice(2)));
   } finally {
     await lock.release();
   }
 }
 
-async function runWindow(keyring: Keyring): Promise<void> {
+async function runWindow(keyring: Keyring, start: SetupDeps['start']): Promise<void> {
   const configPath = join(configDir(), 'config.toml');
   const presets = readPresets(providers as Record<string, unknown>);
   const probes = realProbes();
@@ -129,6 +155,23 @@ async function runWindow(keyring: Keyring): Promise<void> {
     framePicks: new FramePickFile(join(configDir(), 'frames.json')),
     // The package's astra; a checkout runs its own through pnpm.
     installAddons: (ids: AddonId[]) => openTerminal(existsSync('/usr/bin/astra') ? ['/usr/bin/astra', 'addons', ...ids.map((i) => `--${i}`)] : ['pnpm', '-C', ROOT, 'astra', 'addons', ...ids.map((i) => `--${i}`)], 'astra-addons'),
+    // MCP3: Connect on the Connections step, with the same checked fetch and limits aios-core uses.
+    apps: {
+      check: ({ url, name, login, onSignIn, signal }) => {
+        const fetch = createAppFetch({ maxBytes: 2_000_000 });
+        return checkAppForSettings({
+          url,
+          name,
+          fetch,
+          version: astraVersion(ROOT),
+          timeoutMs: 20_000,
+          login,
+          onSignIn,
+          signIn: () => signInToApp({ url, fetch, open: openInBrowser, signal }),
+        });
+      },
+    },
+    ...(start ? { start } : {}),
     done: () => {
       const { launcher } = kioskPaths();
       if (existsSync(launcher)) spawn(launcher, ['open'], { stdio: 'ignore', detached: true }).unref();

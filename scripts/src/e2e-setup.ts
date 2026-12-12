@@ -87,6 +87,20 @@ function fakeDeps(state: { config: AiosConfig | null; secrets: Map<SecretRef, st
       return ['Started Astra in the background (astra.service).'];
     },
     signal: new SignalLinker(() => '/usr/bin/signal-cli', pretendSignal),
+    // MCP3: a pretend app that asks for a sign-in, then lists a tool that reads and one that changes things.
+    apps: {
+      check: async ({ onSignIn }) => {
+        onSignIn();
+        await new Promise((r) => setTimeout(r, 2500));
+        return {
+          tools: [
+            { name: 'search', about: 'Search your pages', reads: true },
+            { name: 'create_page', about: 'Create a page <img src=x id=injected>', reads: false },
+          ],
+          login: { redirectUrl: 'http://127.0.0.1:1/callback', client: { client_id: 'e2e-client' }, tokens: { access_token: 'e2e-token', token_type: 'Bearer' } },
+        };
+      },
+    },
     wallpaper: state.wallpaper,
     done: () => void state.done++,
     exit: () => void state.exits++,
@@ -209,6 +223,19 @@ async function main(): Promise<void> {
     check(await page.isChecked('#app-video'), 'found apps start on');
     check((await page.isChecked('#app-voice')) && (await page.textContent('main'))?.includes('Running'), 'a running whisper.cpp server turns voice on');
     await next(page);
+    // MCP3: connecting an online app from what you use, with a sign-in, no config file.
+    check((await heading(page)) === 'Connect your online apps', 'the Connections step');
+    await page.click('button.chip:has-text("Notes and docs")');
+    await page.waitForSelector('.app:has-text("Notion") button:has-text("Connect")');
+    check(true, 'ticking what you use suggests apps');
+    await page.click('.app:has-text("Notion") button:has-text("Connect")');
+    await page.waitForSelector('text=Finish signing in on the page that opened in your browser.');
+    check(true, 'Connect asks you to finish signing in in your browser');
+    await page.waitForSelector('#tool-notion-search');
+    check((await page.isChecked('#tool-notion-search')) && (await page.isDisabled('#tool-notion-create_page')) && !(await page.isChecked('#tool-notion-create_page')), 'reading is on, and a tool that changes things stays off');
+    check((await page.locator('#injected').count()) === 0 && (await page.textContent('main'))?.includes('<img src=x id=injected>'), 'the app’s words are shown as plain text');
+    check(!(await page.textContent('main'))?.includes('e2e-token'), 'the login never reaches the page');
+    await next(page);
     check((await heading(page)) === 'Chat wallpaper' && (await page.textContent('main'))?.includes('No wallpaper'), 'the wallpaper step starts with none');
     check((await page.locator('button.card[data-sample]').count()) === 4, 'the four samples are offered');
     await page.click('button.card[data-sample="aurora"]');
@@ -283,6 +310,8 @@ async function main(): Promise<void> {
     check((await page.inputValue('#key').catch(() => '')) === '', 'the page forgets the key');
     await next(page);
     await page.waitForSelector('#next:text-is("Opening…")');
+    check(JSON.stringify(state.config?.mcp.apps) === JSON.stringify([{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search'], signIn: true }]), 'the connected app is saved with its reading tool');
+    check(JSON.parse(state.secrets.get('keyring:mcp-notion') ?? '{}').tokens?.access_token === 'e2e-token', 'its login is in the keyring');
     await new Promise((r) => setTimeout(r, 150));
     check(state.done === 1, 'Open Astra opens the chat');
 
@@ -303,6 +332,8 @@ async function main(): Promise<void> {
     check(await again.isChecked('[id="f-~/Projects"]'), 'ticked folders come back');
     await again.click('nav button:has-text("Apps")');
     check(await again.isChecked('#app-voice'), 'voice comes back on');
+    await again.click('nav button:has-text("Connections")');
+    check((await again.textContent('main'))?.includes('Astra can read with 1 tool · signed in'), 'the connected app comes back, signed in');
     await again.click('nav button:has-text("Wallpaper")');
     // The page's CSP allows no eval, so this is a function; the scripts are typed without the DOM.
     await until(async () => (await again.locator('[data-testid="wp-preview"] img').evaluate((img) => (img as unknown as { naturalWidth: number }).naturalWidth)) > 0);

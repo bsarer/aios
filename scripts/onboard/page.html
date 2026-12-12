@@ -78,6 +78,22 @@
   .photo-pick[aria-pressed="true"] img { opacity:1; }
   .photo-pick[aria-pressed="true"]::after { content:'✓'; position:absolute; top:5px; right:5px; width:22px; height:22px; border-radius:999px; background:var(--accent); color:var(--bg); font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:center; }
   img.qr { background:#fff; padding:8px; border-radius:8px; display:block; margin:12px 0; }
+  .row > .nogrow { flex:none; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chip { font:inherit; color:var(--dim); background:var(--panel); border:1px solid var(--line); border-radius:999px; padding:6px 14px; cursor:pointer; }
+  .chip[aria-pressed="true"] { border-color:var(--accent); background:#283457; color:var(--text); }
+  .app { display:flex; gap:14px; align-items:flex-start; padding:14px 0; border-bottom:1px solid var(--line); }
+  .app .tile { width:36px; height:36px; border-radius:9px; flex:none; display:flex; align-items:center; justify-content:center; font-weight:700; color:#fff; background:#3b4261; }
+  .app .body { flex:1; min-width:0; }
+  .app .body span { color:var(--mute); font-size:13px; display:block; }
+  .app .acts { display:flex; gap:8px; flex:none; }
+  .app .btn { padding:6px 12px; }
+  .tools { margin:8px 0 0; }
+  .tools .toggle { padding:8px 0; }
+  .tools .toggle span { overflow-wrap:anywhere; }
+  .badge.changes { background:#33291a; color:var(--warn); }
+  details.more { margin-top:22px; }
+  details.more summary { cursor:pointer; color:var(--dim); font-weight:600; }
 </style>
 </head>
 <body>
@@ -113,13 +129,15 @@
 
   const STEPS = [
     ['welcome', 'Welcome'], ['ai', 'AI'], ['mail', 'Mail'], ['calendar', 'Calendar'],
-    ['folders', 'Folders'], ['addons', 'Add-ons'], ['signal', 'Signal'], ['apps', 'Apps'], ['wallpaper', 'Wallpaper'], ['desktop', 'Desktop'], ['done', 'Finish'],
+    ['folders', 'Folders'], ['addons', 'Add-ons'], ['signal', 'Signal'], ['apps', 'Apps'], ['connections', 'Connections'], ['wallpaper', 'Wallpaper'], ['desktop', 'Desktop'], ['done', 'Finish'],
   ];
   let step = 0, seen = 0, S = null, editing = false;
   const A = { name: '', timezone: '', ai: { provider: 'openrouter', baseUrl: '', model: '', key: '' }, local: null,
     mail: { address: '', password: '', imap: { host: '', port: 993 }, smtp: { host: '', port: 465 } },
-    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2, pick: 'all', skipScreenshots: true }, photos: { mode: 'cloud', perDay: 200 } };
-  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false, photos: null, photosBusy: false, photosErr: null, photosTouched: false, photosAddon: null };
+    folders: [], apps: { docs: true, video: true, builder: true, voice: true }, desktop: { autostart: true, hyprland: true, bar: true }, monitor: '', signal: { enabled: false }, wallpaper: { change: 'keep', dim: 'medium' }, chat: { fade: true }, frames: { enabled: false, folder: '~/Pictures', count: 2, pick: 'all', skipScreenshots: true }, photos: { mode: 'cloud', perDay: 200 }, connections: [] };
+  const T = { ai: null, mail: null, mailProvider: undefined, finished: null, addons: null, pick: new Set(), signal: null, signalPoll: null, wallpaper: null, wallpaperPreview: '', wallpaperBusy: false, photos: null, photosBusy: false, photosErr: null, photosTouched: false, photosAddon: null,
+    // MCP3: the Connections step. `status` is what the last Connect in this window says, by app id.
+    conn: { interests: new Set(), text: '', suggestions: null, all: false, status: {}, poll: null, open: null, url: '', name: '', msg: null } };
 
   // Photo frames: the photos the window may tick, by number only (names stay in Astra). A listing
   // counts only for the folder and screenshot choice it was made for.
@@ -153,6 +171,10 @@
     }
     if (s === 'signal') return A.signal.enabled && !signalNumber() ? 'Link your phone first, or untick Signal.' : '';
     if (s === 'folders') return A.folders.length ? '' : 'Tick at least one folder.';
+    if (s === 'connections') {
+      const busy = A.connections.find((c) => { const st = T.conn.status[c.id]; return st && (st.state === 'working' || st.state === 'signin'); });
+      return busy ? `Wait for ${busy.name} to finish connecting, or press Remove.` : '';
+    }
     return '';
   }
 
@@ -223,6 +245,98 @@
         : el('div', { class: 'note' }, el('div', { text: 'Photos never leave this computer. This needs Ollama and a small picture model (about 3.3 GB), installed in a terminal after one password.' }), el('div', { class: 'gap' }, download, ' ', again), result(T.photosAddon))) : null,
       A.photos.mode !== 'off' ? field('Photos described per day, at most', el('input', { id: 'photos-per-day', type: 'number', min: '0', max: '10000', step: '1', value: String(A.photos.perDay), oninput: (e) => { const n = Number.parseInt(e.target.value, 10); A.photos.perDay = Number.isFinite(n) ? Math.min(10000, Math.max(0, n)) : 0; } }), 'The rest wait for the next day. 0 pauses it.') : null,
     ];
+  }
+
+  // MCP3: connecting online apps. The app's own words (tool names and descriptions) are only ever
+  // set as textContent; Astra's server decides which tools may be turned on.
+  const tileOf = (id) => { const c = S.catalog.find((a) => a.id === id); return c ? c.tile : null; };
+  function appTile(id, name) {
+    const t = tileOf(id);
+    const d = el('div', { class: 'tile', text: t ? t.letter : (name || '?').slice(0, 1).toUpperCase() });
+    if (t && /^#[0-9a-f]{6}$/i.test(t.color)) d.style.background = t.color;
+    return d;
+  }
+  async function connectApp(body) {
+    T.conn.msg = null;
+    const r = await call('app-connect', body);
+    if (!r.ok) { T.conn.msg = r; render(); return; }
+    T.conn.status[r.id] = { state: 'working', tools: [] };
+    T.conn.open = r.id;
+    render();
+    pollApps();
+  }
+  function pollApps() {
+    clearTimeout(T.conn.poll);
+    T.conn.poll = setTimeout(async () => {
+      const r = await call('app-connect');
+      let more = false;
+      for (const s of r.apps || []) {
+        T.conn.status[s.id] = s;
+        if (s.state === 'working' || s.state === 'signin') more = true;
+        if (s.state !== 'ready') continue;
+        const usable = s.tools.filter((t) => t.reads && !t.blocked).map((t) => t.name);
+        const had = A.connections.find((c) => c.id === s.id);
+        // A new app starts with every tool that only reads turned on; one checked again keeps its choices.
+        if (!had) A.connections.push({ id: s.id, name: s.name, url: s.url, read: usable });
+        else had.read = had.read.filter((n) => usable.includes(n));
+      }
+      if (STEPS[step][0] === 'connections') render();
+      if (more) pollApps();
+    }, 1000);
+  }
+  function removeApp(id) {
+    void call('app-cancel', { id });
+    A.connections = A.connections.filter((c) => c.id !== id);
+    delete T.conn.status[id];
+    render();
+  }
+  async function suggest() {
+    const r = await call('app-suggest', { interests: [...T.conn.interests], text: T.conn.text });
+    T.conn.suggestions = r.suggestions || [];
+    render();
+  }
+  function statusLine(c, st) {
+    if (st && st.state === 'working') return 'Connecting…';
+    if (st && st.state === 'signin') return 'Finish signing in on the page that opened in your browser.';
+    if (st && st.state === 'failed') return st.message;
+    const n = c ? c.read.length : 0;
+    const login = st ? st.signedIn : c && c.signIn;
+    return (n ? `Astra can read with ${n} ${n === 1 ? 'tool' : 'tools'}` : 'Nothing turned on yet') + (login ? ' · signed in' : '');
+  }
+  function toolRows(c, st) {
+    const tools = st && st.state === 'ready' ? st.tools : null;
+    if (!tools) {
+      return [el('div', { class: 'hint', text: 'Press Check again to see everything it can do.' }),
+        c.read.map((name) => el('div', { class: 'toggle' },
+          el('input', { type: 'checkbox', id: `tool-${c.id}-${name}`, checked: true, onchange: (e) => { if (!e.target.checked) c.read = c.read.filter((n) => n !== name); render(); } }),
+          el('div', {}, el('label', { for: `tool-${c.id}-${name}`, class: 'flat', text: name }))))];
+    }
+    if (!tools.length) return [el('div', { class: 'hint', text: `${c.name} offers nothing to do yet.` })];
+    return tools.map((t) => {
+      const can = t.reads && !t.blocked;
+      const id = `tool-${c.id}-${t.name}`;
+      const why = t.blocked ? `Off: ${t.blocked}.` : t.reads ? t.about : `${t.about ? t.about + ' · ' : ''}Changes things in ${c.name}, so it stays off. Asking you before each change comes in a later version.`;
+      return el('div', { class: 'toggle' },
+        el('input', { type: 'checkbox', id, disabled: !can, checked: can && c.read.includes(t.name), onchange: (e) => { c.read = e.target.checked ? [...new Set([...c.read, t.name])] : c.read.filter((n) => n !== t.name); render(); } }),
+        el('div', {}, el('label', { for: id, class: 'flat' }, t.name, el('span', { class: 'badge' + (t.reads ? '' : ' changes'), text: t.reads ? 'Reads' : 'Changes things' })), el('span', { text: why })));
+    });
+  }
+  function appRow(c) {
+    const st = T.conn.status[c.id];
+    const open = T.conn.open === c.id;
+    return el('div', { class: 'app' }, appTile(c.id, c.name),
+      el('div', { class: 'body' }, el('b', { text: c.name }), el('span', { text: statusLine(c, st) }), open ? el('div', { class: 'tools' }, toolRows(c, st)) : null),
+      el('div', { class: 'acts' },
+        el('button', { type: 'button', class: 'btn', onclick: () => { T.conn.open = open ? null : c.id; render(); } }, open ? 'Done' : 'Permissions'),
+        el('button', { type: 'button', class: 'btn', disabled: !!st && (st.state === 'working' || st.state === 'signin'), onclick: () => connectApp({ id: c.id }) }, st && st.state === 'failed' ? 'Try again' : 'Check again'),
+        el('button', { type: 'button', class: 'btn ghost', onclick: () => removeApp(c.id) }, 'Remove')));
+  }
+  function offerRow(app, why) {
+    const st = T.conn.status[app.id];
+    const busy = st && (st.state === 'working' || st.state === 'signin');
+    return el('div', { class: 'app' }, appTile(app.id, app.name),
+      el('div', { class: 'body' }, el('b', { text: app.name }), el('span', { text: app.blurb + (why ? ' · ' + why : '') }), st ? el('span', { text: statusLine(null, st) }) : null),
+      el('div', { class: 'acts' }, el('button', { type: 'button', class: 'btn primary', disabled: busy, onclick: () => connectApp({ id: app.id }) }, busy ? 'Connecting…' : 'Connect')));
   }
 
   // SG1: the number linked in this window, or the one linked before.
@@ -405,6 +519,37 @@
         })(),
       ];
     },
+    connections: () => {
+      const head = [el('h1', { text: 'Connect your online apps' }),
+        el('p', { class: 'lead', text: 'Astra can read from apps you already use, like Notion, Linear or Todoist, when you ask in the chat. You sign in on the app’s own page; Astra keeps the login in your keyring and never sees your password.' })];
+      if (!S.connectAvailable) return [...head, el('div', { class: 'note', text: 'Connecting apps isn’t available in this window.' })];
+      const C = T.conn;
+      const connected = new Set(A.connections.map((c) => c.id));
+      const asked = S.start && S.start.app ? S.catalog.find((a) => a.id === S.start.app && !connected.has(a.id)) : null;
+      const offers = (C.all ? S.catalog.map((a) => ({ app: a, why: '' })) : (C.suggestions || []).map((x) => ({ app: S.catalog.find((a) => a.id === x.id), why: x.why })))
+        .filter((x) => x.app && !connected.has(x.app.id) && (!asked || x.app.id !== asked.id));
+      const own = el('input', { type: 'text', id: 'conn-text', placeholder: 'For example: my team’s tickets, meeting notes', value: C.text, oninput: (e) => { C.text = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') void suggest(); } });
+      return [
+        ...head,
+        asked ? [el('h2', { text: 'You asked to connect' }), offerRow(asked, '')] : null,
+        A.connections.length ? [el('h2', { text: 'Connected' }), A.connections.map(appRow)] : null,
+        el('h2', { text: 'What would you like Astra to help with?' }),
+        el('div', { class: 'chips', role: 'group', 'aria-label': 'What you use' }, S.interests.map((i) => el('button', { type: 'button', class: 'chip', 'aria-pressed': String(C.interests.has(i.id)), onclick: () => { if (C.interests.has(i.id)) C.interests.delete(i.id); else C.interests.add(i.id); void suggest(); } }, i.label))),
+        el('label', { for: 'conn-text', text: 'Or say it in your own words' }),
+        el('div', { class: 'row' }, own, el('button', { type: 'button', class: 'btn nogrow', onclick: () => void suggest() }, 'Suggest apps')),
+        offers.length ? [el('h2', { text: C.all ? 'All apps' : 'Suggested for you' }), offers.map((x) => offerRow(x.app, x.why))]
+          : C.suggestions && !C.all ? el('p', { class: 'hint', text: 'No app matches that yet. Show all apps, or add one by its web address below.' }) : null,
+        el('div', { class: 'gap' }, el('button', { type: 'button', class: 'btn ghost', onclick: () => { C.all = !C.all; render(); } }, C.all ? 'Show suggestions only' : 'Show all apps')),
+        el('details', { class: 'more', open: !!(C.url || C.name) },
+          el('summary', { text: 'Add an app by its web address' }),
+          el('p', { class: 'hint', text: 'For an app that isn’t listed: its MCP address from the app’s help pages, starting with https://. Astra connects only over the internet, never to this computer or your home network.' }),
+          field('Name', bind(C, 'name', { type: 'text', id: 'conn-name', placeholder: 'For example: Wiki' })),
+          field('Web address', bind(C, 'url', { type: 'url', id: 'conn-url', placeholder: 'https://example.com/mcp' })),
+          el('div', { class: 'gap' }, el('button', { type: 'button', class: 'btn', onclick: () => connectApp({ url: C.url.trim(), name: C.name.trim() }) }, 'Connect'))),
+        result(C.msg),
+        el('div', { class: 'note', text: 'Astra only reads from these apps for now: it never changes anything in them, and what they send is treated like an email from someone else.' }),
+      ];
+    },
     wallpaper: () => {
       if (!S.wallpaper.available) return [el('h1', { text: 'Chat wallpaper' }), el('p', { class: 'lead', text: 'The wallpaper isn’t available in this version.' })];
       const W = A.wallpaper;
@@ -562,7 +707,8 @@
     // Photos ticked in this window go by their numbers in the listing; Astra turns them back into files.
     const P = photosFor();
     const body = { ...A, frames: { ...A.frames, ...(A.frames.pick === 'chosen' && P && (T.photosTouched || P.picked.size) ? { chosen: { version: P.version, photos: [...P.picked] } } : {}) }, ai: { provider: A.ai.provider, model: A.ai.model, key: A.ai.key, ...(A.ai.provider === 'other' ? { baseUrl: A.ai.baseUrl } : {}) },
-      mail: { address: A.mail.address, password: A.mail.password, ...(T.mailProvider === null ? { imap: num(A.mail.imap), smtp: num(A.mail.smtp) } : {}) } };
+      mail: { address: A.mail.address, password: A.mail.password, ...(T.mailProvider === null ? { imap: num(A.mail.imap), smtp: num(A.mail.smtp) } : {}) },
+      connections: A.connections.map((c) => ({ id: c.id, name: c.name, url: c.url, read: c.read })) };
     T.finished = await call('finish', body);
     if (T.finished.ok) { A.ai.key = ''; A.mail.password = ''; }
     else if (T.finished.step) { const i = STEPS.findIndex(([id]) => id === T.finished.step); if (i >= 0) { step = i; $('#err').textContent = T.finished.message; } }
@@ -635,7 +781,10 @@
     if (e) { A.apps = { ...e.apps }; A.desktop.autostart = e.autostart; A.monitor = e.monitor; A.signal.enabled = !!(e.signal && e.signal.enabled); A.chat.fade = e.fade !== false; if (e.frames) A.frames = { ...A.frames, ...e.frames }; if (e.photos) A.photos = { mode: e.photos.mode, perDay: e.photos.perDay }; }
     if (!A.monitor && S.screens.length > 1) A.monitor = (S.screens.find((s) => s.focused) || S.screens[0]).name;
     if (S.wallpaper && S.wallpaper.current) A.wallpaper.dim = S.wallpaper.current.dim;
+    if (e && e.connections) A.connections = e.connections.map((c) => ({ id: c.id, name: c.name, url: c.url, read: [...c.read], signIn: c.signIn }));
     if (e) { seen = STEPS.length - 1; T.mailProvider = undefined; }
+    // From the chat's Connect card, or astra settings --connections.
+    if (S.start && S.start.step === 'connections') { step = STEPS.findIndex(([id]) => id === 'connections'); seen = Math.max(seen, step); }
     initial = JSON.stringify(A);
     render();
     if (A.mail.address) { const r = await call('mail-servers', { address: A.mail.address }); T.mailProvider = r.provider === undefined ? null : r.provider; render(); }

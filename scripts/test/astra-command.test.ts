@@ -40,6 +40,12 @@ describe('astra', () => {
     expect(route(['stop', 'now'])).toMatchObject({ kind: 'error' });
     expect(route(['update', '--force'])).toMatchObject({ kind: 'error' });
     expect(route(['settings', '--terminal'])).toMatchObject({ kind: 'error' });
+    // MCP3: Settings opens on Connections, or on one app from the chat's card; nothing else.
+    expect(route(['settings', '--connections'])).toEqual({ kind: 'script', file: script('onboard.ts'), args: ['--connections'] });
+    expect(route(['settings', '--connect=notion'])).toEqual({ kind: 'script', file: script('onboard.ts'), args: ['--connect=notion'] });
+    expect(route(['settings', '--connect=../../x'])).toMatchObject({ kind: 'error' });
+    expect(route(['settings', '--connect=Notion'])).toMatchObject({ kind: 'error' });
+    expect(route(['setup', '--connect=notion'])).toMatchObject({ kind: 'error' });
   });
 
   it('prints help and its version, read from package.json', () => {

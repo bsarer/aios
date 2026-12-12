@@ -5,6 +5,8 @@
  *   astra                    open the chat (Super+Shift+H does the same); setup first, the first time
  *   astra setup              set up Astra in a window (R2)
  *   astra settings           change the answers, in the same window
+ *   astra settings --connections
+ *                            open Settings on Connections, to connect online apps (Notion, Linear, …)
  *   astra setup --terminal   the same questions in this terminal; --kiosk reinstalls only the service and kiosk
  *   astra stop               close the chat and stop Astra until you open it again (or log in)
  *   astra update [--check] [--details]
@@ -44,7 +46,7 @@ export type Route =
 
 const SCRIPTS: Record<string, { file: string; flags: string[] }> = {
   setup: { file: 'setup.ts', flags: ['--kiosk', '--dry-run', '--terminal'] },
-  settings: { file: 'onboard.ts', flags: [] },
+  settings: { file: 'onboard.ts', flags: ['--connections'] },
   doctor: { file: 'doctor.ts', flags: [] },
   update: { file: 'update.ts', flags: ['--check', '--details'] },
   addons: { file: 'addons.ts', flags: ['--video', '--music', '--local', '--photos', '--voice', '--signal', '--details'] },
@@ -67,7 +69,8 @@ export function route(argv: string[]): Route {
   }
   const s = Object.hasOwn(SCRIPTS, cmd) ? SCRIPTS[cmd] : undefined;
   if (!s) return { kind: 'error', message: `unknown command ${cmd} (see astra help)` };
-  const bad = rest.find((a) => !s.flags.includes(a));
+  // MCP3: the chat's Connect card opens Settings on one app: --connect=<app id>, checked here.
+  const bad = rest.find((a) => !s.flags.includes(a) && !(cmd === 'settings' && /^--connect=[a-z][a-z0-9]{0,15}$/.test(a)));
   if (bad !== undefined) return { kind: 'error', message: `astra ${cmd} does not take ${bad}${s.flags.length ? ` (it takes ${s.flags.join(', ')})` : ''}` };
   // R2: setup opens the window unless a terminal-only flag asks for the questions here.
   if (cmd === 'setup' && rest.length === 0) return { kind: 'script', file: join(here, 'onboard.ts'), args: [] };

@@ -39,6 +39,7 @@ import type { PhotoFrames } from './frames.js';
 import type { Wallpaper } from './wallpaper.js';
 import { nextSlot, ROUTINE_TURN_PREFIX, type Routine, type RoutineFolder, scheduleText } from './routines/routines.js';
 import type { RoutineActions } from './routines/actions.js';
+import { namedApp } from './mcp/catalog.js';
 
 /** MU1: /music's words, mapped by code to music_control's actions. */
 const MUSIC_WORDS: Record<string, MusicAction> = {
@@ -112,7 +113,7 @@ export interface ShellOptions {
   nowPlaying?: Pick<NowPlayingWatch, 'current' | 'check'>;
   /** SG1: Signal message cards' Send and Discard, and /signal's status line. Without it, signal messages are ignored and /signal says Signal is off. */
   /** MCP1: /apps, written by code. Without it, /apps says no apps are connected. */
-  mcpApps?: { text: () => string };
+  mcpApps?: { text: () => string; connected?: (id: string) => boolean };
   signal?: { actions: Pick<SignalActions, 'send' | 'discard' | 'edit'>; status: () => string; recent?: () => SignalRow[] };
   /** K1: /knowledge shows the knowledge base and /knowledge update updates it. Without it, /knowledge says it is off. */
   knowledge?: {
@@ -151,7 +152,7 @@ export interface ShellOptions {
   /** The home folder /wallpaper's paths start from. Default: the user's. */
   home?: string;
   /** The Settings gear and /settings: opens the setup window. Without it, they say to run `astra settings`. */
-  settings?: { open: () => Promise<void> };
+  settings?: { open: (o?: { connect?: string | null }) => Promise<void> };
   /** /feedback: the user's improvement ideas. Without it, /feedback says it is off. */
   feedback?: Pick<FeedbackLog, 'add' | 'list' | 'remove' | 'path'>;
   /**
@@ -370,6 +371,8 @@ export class Shell {
     if (msg.type === 'update_start') return this.startUpdate(msg.id);
     // The user's own click on the gear; it runs only the fixed `astra settings`. Works while paused.
     if (msg.type === 'settings_open') return this.openSettings('click');
+    // MCP3: the user's own click on Connect; the card names its app, read back from the store. Works while paused.
+    if (msg.type === 'app_connect_open') return this.openAppConnect(msg.id);
     // The user's own click on Clear. Works while paused; there is no tool for it.
     if (msg.type === 'chat_clear') return this.clearChat('click');
     // Routines: the user's own clicks. Open names a routine by its slug, checked again; Save checks the card's hash and the file. Work while paused.
@@ -714,6 +717,52 @@ export class Shell {
   }
 
   /**
+   * MCP3: a card offering to connect an app, for /apps connect and the apps_connect tool. Written
+   * by code: the app is matched to the catalog by name, so nothing the model or an email says
+   * picks an address. The card's only button opens Settings on Connections.
+   */
+  offerAppConnect(text: string, untrustedInView: boolean): { name: string; known: boolean } {
+    const app = text.trim() ? namedApp(text) : undefined;
+    const connected = !!app && this.o.mcpApps?.connected?.(app.id);
+    const card: Extract<ChatItem, { kind: 'app_connect' }> = {
+      kind: 'app_connect',
+      id: `app-connect-${randomUUID()}`,
+      app: app?.id ?? null,
+      name: app?.name ?? 'an online app',
+      blurb: app
+        ? `${connected ? `${app.name} is already connected. Settings shows what Astra may read there.` : app.blurb} You sign in on ${app.name}’s own page; Astra only reads, and never sees your password.`
+        : text.trim()
+          ? 'Astra doesn’t know that app by name. Settings lists the apps it can connect to, and takes any app by its web address.'
+          : 'Settings lists the apps Astra can connect to, and takes any app by its web address.',
+      state: 'offer',
+      ...(untrustedInView ? { warning: 'This was suggested while an email or other outside text was in view. Connect only an app you use.' } : {}),
+      at: this.clock().getTime(),
+    };
+    this.o.audit.append({ kind: 'mcp', event: 'connect_offer', app: card.app, untrustedInView });
+    this.agent.post(card);
+    return { name: app?.name ?? 'an app', known: !!app };
+  }
+
+  private async openAppConnect(id: string): Promise<void> {
+    const item = this.o.store.getItem(id);
+    if (item?.kind !== 'app_connect' || item.state === 'opened') return;
+    let next: Extract<ChatItem, { kind: 'app_connect' }>;
+    if (!this.o.settings) next = { ...item, state: 'failed', detail: 'Run `astra settings --connections` in a terminal to connect apps.' };
+    else {
+      try {
+        await this.o.settings.open({ connect: item.app });
+        this.o.audit.append({ kind: 'settings', event: 'open', via: 'click', connect: item.app });
+        next = { ...item, state: 'opened', detail: 'Settings opened on Connections. Press Connect there and sign in; when you save, Astra restarts and the app is ready.' };
+      } catch (err) {
+        this.o.audit.append({ kind: 'settings', event: 'failed', via: 'click' });
+        next = { ...item, state: 'failed', detail: `Couldn’t open settings: ${(err as Error).message}` };
+      }
+    }
+    this.o.store.saveItem(next);
+    this.broadcast({ type: 'patch', id: next.id, item: next });
+  }
+
+  /**
    * U1: called once at start. When the installed commit differs from the one the last start saw,
    * an update has just finished: the earlier Update cards are closed (their buttons can't work
    * after a restart anyway) and one line written by code says which version is running now.
@@ -907,9 +956,13 @@ export class Shell {
         if (!r.ok || r.content.startsWith('Error:')) return say(r.content.replace(/^Error: /, ''));
         return pass(r.content.replace(/ Say it in one short line\.$/, ''));
       }
-      case 'apps':
+      case 'apps': {
+        // MCP3: /apps connect <name> offers a card that opens Settings; the name is matched to the catalog by code.
+        const connect = /^connect\b\s*(.*)$/i.exec(cmd.text.trim());
+        if (connect) return void this.offerAppConnect(connect[1] ?? '', false);
         // Written by code from config and connection state; no app text.
-        return say(this.o.mcpApps?.text() ?? 'No online apps are connected. Add one under [mcp] in your config.');
+        return say(this.o.mcpApps?.text() ?? 'No online apps are connected. Connect one in Settings (the gear, then Connections), or type /apps connect notion.');
+      }
       case 'signal': {
         if (!this.o.signal) return say('Signal is off. Link your phone in the Signal step of astra settings.');
         // Written by code; no message text or names.

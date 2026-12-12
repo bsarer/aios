@@ -15,15 +15,25 @@ export const SETTINGS_COMMAND = ['/usr/bin/astra', 'settings'] as const;
 
 export class SettingsError extends Error {}
 
+/** MCP3: where Settings opens. Only the Connections step, or one catalog app's id there; checked here and again by `astra`. */
+export function settingsArgs(o: { connect?: string | null } = {}): string[] {
+  if (o.connect === undefined) return [];
+  if (o.connect === null) return ['--connections'];
+  if (!/^[a-z][a-z0-9]{0,15}$/.test(o.connect)) throw new SettingsError('internal: bad app id');
+  return [`--connect=${o.connect}`];
+}
+
 export async function openSettingsWindow(
   env: NodeJS.ProcessEnv = process.env,
   start: (cmd: string, args: string[]) => Promise<void> = startDetached(env),
   has: (cmd: string) => Promise<boolean> = (c) => onPath(c, env),
   exists: (path: string) => boolean = existsSync,
+  /** settingsArgs(): fixed words, or one checked app id. */
+  extra: string[] = [],
 ): Promise<void> {
   // A checkout (not the package) has no /usr/bin/astra; its settings open from a terminal.
   if (!exists(SETTINGS_COMMAND[0])) throw new SettingsError('this install has no astra command. Run `astra settings` (or `pnpm run setup`) in a terminal.');
-  const [cmd, args] = (await has('uwsm-app')) ? ['uwsm-app', ['--', ...SETTINGS_COMMAND]] : ['systemd-run', ['--user', '--collect', '--quiet', '--', ...SETTINGS_COMMAND]];
+  const [cmd, args] = (await has('uwsm-app')) ? ['uwsm-app', ['--', ...SETTINGS_COMMAND, ...extra]] : ['systemd-run', ['--user', '--collect', '--quiet', '--', ...SETTINGS_COMMAND, ...extra]];
   try {
     await start(cmd, args);
   } catch (err) {

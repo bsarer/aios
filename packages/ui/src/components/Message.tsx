@@ -85,6 +85,8 @@ export interface MessageActions {
   onTodo: (id: string, todoId: string, action: TodoAction, hash: string) => void;
   /** U1: Update on an /update card; opens a terminal running astra update. */
   onUpdate: (id: string) => void;
+  /** MCP3: Connect on an app_connect card; names only the card, and core opens Settings on its app. */
+  onAppConnect: (id: string) => void;
   /** K4: Save to knowledge base on a reply; names the reply. Left out when the knowledge base is off. */
   onKnowledgeSave?: ((id: string) => void) | undefined;
   /** Routines: Open in editor names a routine by its file's slug. */
@@ -1058,6 +1060,35 @@ function UpdateCard({ item, actions }: { item: Extract<ChatItem, { kind: 'update
   );
 }
 
+/** MCP3: an offer to connect an online app. Written by code; its only button opens Settings, where the user signs in. */
+function AppConnectCard({ item, actions }: { item: Extract<ChatItem, { kind: 'app_connect' }>; actions: MessageActions }) {
+  const title = item.app ? `Connect ${item.name}` : 'Connect an app';
+  return (
+    <Card data-kind="app_connect" data-state={item.state} icon="box" tone={item.state === 'failed' ? 'danger' : 'accent'} title={title}>
+      <div data-testid="app-connect-blurb" className="text-[15px]">
+        {item.blurb}
+      </div>
+      {item.warning && (
+        <div data-testid="app-connect-warning" className="mt-2 text-[15px]" style={{ color: 'var(--warning)' }}>
+          {item.warning}
+        </div>
+      )}
+      {item.detail && (
+        <div data-testid="app-connect-detail" className="mt-2 text-[15px]" style={{ color: item.state === 'failed' ? 'var(--danger)' : 'var(--muted)' }}>
+          {item.detail}
+        </div>
+      )}
+      {item.state !== 'opened' && (
+        <CardActions>
+          <button type="button" data-testid="app-connect-open" className="btn btn-primary" onClick={() => actions.onAppConnect(item.id)}>
+            {item.app ? `Connect ${item.name} in Settings` : 'Open Settings'}
+          </button>
+        </CardActions>
+      )}
+    </Card>
+  );
+}
+
 const RESOURCE_TITLE = { disk: 'Drive space', memory: 'Memory', cpu: 'Processor' } as const;
 
 /** L1: a resource alert. Headline and details are written by code; advice by the local model. Plain text only. */
@@ -1437,6 +1468,8 @@ export function Message({ item, actions }: { item: ChatItem; actions: MessageAct
       return <ResourceAlert item={item} />;
     case 'update':
       return <UpdateCard item={item} actions={actions} />;
+    case 'app_connect':
+      return <AppConnectCard item={item} actions={actions} />;
     case 'routines':
       return <RoutinesCard item={item} actions={actions} />;
     case 'routine':

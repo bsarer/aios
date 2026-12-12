@@ -385,6 +385,14 @@ export const ALPHA_TOOLS = [
       "Read the text of one web page, to summarize it or answer about it. Give the link from the user's own message, or of a page opened with web_open. Pages that need a sign-in or JavaScript can't be read. The text comes back inside <untrusted> tags.",
     input: z.strictObject({ url: z.string().min(1).max(2000).describe('e.g. "https://www.bbc.com/news/articles/…"') }),
   }),
+  // ── Online apps (MCP3) ──
+  def({
+    name: 'apps_connect',
+    tier: 'draft',
+    description:
+      "Show the user a card to connect an online app they use (Notion, Linear, Todoist, Jira and Confluence, Canva, Hugging Face, DeepWiki, or any other by name) when they ask to connect one, or ask about one that isn't connected. The card's button opens Settings, where the user signs in on the app's own page. Never connects anything by itself.",
+    input: z.strictObject({ app: z.string().max(60).describe('The app’s name as the user said it, e.g. "Notion"; empty for any app') }),
+  }),
   // ── Music (MU1) ──
   def({
     name: 'music_now',

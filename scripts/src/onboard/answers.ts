@@ -5,8 +5,8 @@
  * the nightly job use the chat's model and key, and every section setup doesn't show is kept
  * from the existing config. Pure, so it is unit-tested (scripts/test/onboard.test.ts).
  */
-import { AiosConfig, DEFAULT_PORT, EmbeddingsConfig, KnowledgeConfig, LocalModelConfig, ModelRoleConfig, type SecretRef, SIGNAL_NUMBER, SpeechConfig, WallpaperDim } from '@aios/shared';
-import { FRAMES_MAX_PHOTOS } from '@aios/core';
+import { AiosConfig, DEFAULT_PORT, EmbeddingsConfig, KnowledgeConfig, LocalModelConfig, MCP_APP_ID, MCP_TOOL_NAME, McpAppConfig, ModelRoleConfig, type SecretRef, SIGNAL_NUMBER, SpeechConfig, WallpaperDim } from '@aios/shared';
+import { FRAMES_MAX_PHOTOS, checkAppAddress } from '@aios/core';
 import { z } from 'zod';
 
 export const MAIL_PASSWORD_REF: SecretRef = 'keyring:mail';
@@ -152,6 +152,33 @@ export const SetupAnswers = z.strictObject({
         .optional(),
     })
     .optional(),
+  /**
+   * MCP3: the online apps on the Connections step, with the tools the person turned on. Whether
+   * each signs in is worked out by the server from its own Connect, never taken from the page.
+   * Left out: kept as they were.
+   */
+  connections: z
+    .array(
+      z.strictObject({
+        id: z.string().regex(MCP_APP_ID),
+        name: McpAppConfig.shape.name,
+        url: z
+          .url({ protocol: /^https$/ })
+          .max(500)
+          .refine((u) => {
+            try {
+              checkAppAddress(u);
+              return true;
+            } catch {
+              return false;
+            }
+          }, 'That address is on this computer or the local network'),
+        read: z.array(z.string().regex(MCP_TOOL_NAME)).max(40),
+      }),
+    )
+    .max(20)
+    .refine((a) => new Set(a.map((x) => x.id)).size === a.length, 'Each app can be connected once')
+    .optional(),
 });
 export type SetupAnswers = z.infer<typeof SetupAnswers>;
 
@@ -187,6 +214,8 @@ export function buildConfig(
   servers: MailServers | null,
   /** SG1: the number this window just linked, if it did. */
   signalLinked: string | null = null,
+  /** MCP3: whether an app signs in, as the server knows it (its own Connect, or the config before). */
+  appSignsIn: (id: string) => boolean = () => false,
 ): BuiltSetup {
   const secrets = new Map<SecretRef, string>();
 
@@ -268,6 +297,7 @@ export function buildConfig(
     screen: { ...(base?.screen ?? {}), monitor: a.monitor },
     signal: signalSection(a, base, found, signalLinked),
     knowledge: knowledgeSection(base, preset, prevChat?.baseUrl === baseUrl),
+    ...(a.connections ? { mcp: { ...(base?.mcp ?? {}), apps: a.connections.map((c) => ({ ...c, read: [...new Set(c.read)], signIn: appSignsIn(c.id) })) } } : {}),
   });
   return { config, secrets };
 }
@@ -316,7 +346,7 @@ function signalSection(a: SetupAnswers, base: AiosConfig | null, found: FoundApp
 export class SetupError extends Error {
   override readonly name = 'SetupError';
   constructor(
-    readonly step: 'welcome' | 'ai' | 'mail' | 'signal' | 'folders' | 'wallpaper' | 'desktop',
+    readonly step: 'welcome' | 'ai' | 'mail' | 'signal' | 'folders' | 'wallpaper' | 'connections' | 'desktop',
     message: string,
   ) {
     super(message);
@@ -342,5 +372,7 @@ export function summarize(c: AiosConfig | null, presets: Record<string, Provider
     calendar: !!c.calendar,
     signal: { enabled: c.signal.enabled, account: c.signal.account ?? null },
     monitor: c.screen.monitor,
+    // MCP3: the connected apps as config has them; a login is only ever "signs in", never shown.
+    connections: c.mcp.apps.map((x) => ({ id: x.id, name: x.name, url: x.url, read: x.read, signIn: x.signIn })),
   };
 }

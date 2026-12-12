@@ -511,6 +511,24 @@ export const ChatItem = z.discriminatedUnion('kind', [
     detail: z.string().optional(),
     at: z.number(),
   }),
+  z.strictObject({
+    kind: z.literal('app_connect'),
+    /**
+     * MCP3: an offer to connect an online app, written by code from the app catalog (never an
+     * address the model or an app gave). Its button only opens Settings on Connections, where
+     * the user signs in on the app's own page; nothing is connected from the chat.
+     */
+    id: z.string(),
+    /** The catalog app's id, or null for "pick one in Settings". */
+    app: z.string().regex(/^[a-z][a-z0-9]{0,15}$/).nullable(),
+    name: z.string(),
+    blurb: z.string(),
+    state: z.enum(['offer', 'opened', 'failed']),
+    /** Written by code: shown when outside text was in view as the card was asked for. */
+    warning: z.string().optional(),
+    detail: z.string().optional(),
+    at: z.number(),
+  }),
 ]);
 export type ChatItem = z.infer<typeof ChatItem>;
 
@@ -686,6 +704,8 @@ export const ClientMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('update_start'), id: z.string().max(100) }),
   /** The gear in the status strip: opens the setup window on the current settings, nothing else. */
   z.strictObject({ type: z.literal('settings_open') }),
+  /** MCP3: Connect on an app_connect card: names only the card; core opens Settings on that card's app. */
+  z.strictObject({ type: z.literal('app_connect_open'), id: z.string().max(100) }),
   /** The chat's Clear button: the screen and the model's context start again. Same as typing /clear. */
   z.strictObject({ type: z.literal('chat_clear') }),
   /** Routines: Open in editor on a routines or routine card; names the routine's file by its slug only. */

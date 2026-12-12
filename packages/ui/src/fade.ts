@@ -51,6 +51,8 @@ export function needsYou(item: ChatItem): boolean {
       return item.state === 'pending' || item.state === 'running' || item.state === 'failed';
     case 'update':
       return item.state === 'available';
+    case 'app_connect':
+      return item.state === 'offer';
     default:
       return false;
   }

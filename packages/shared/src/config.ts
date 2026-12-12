@@ -376,6 +376,11 @@ export const McpAppConfig = z.strictObject({
   url: z.url({ protocol: /^https$/ }).max(500),
   /** The app's tools that only read, by the app's own names. Nothing else is offered. */
   read: z.array(z.string().regex(MCP_TOOL_NAME, 'a tool name such as search')).max(40).default([]),
+  /**
+   * MCP3: the app asked for a sign-in, done in Settings (OAuth with PKCE); the login is in the
+   * keyring as `keyring:mcp-<id>`, never in this file.
+   */
+  signIn: z.boolean().default(false),
 });
 export type McpAppConfig = z.infer<typeof McpAppConfig>;
 

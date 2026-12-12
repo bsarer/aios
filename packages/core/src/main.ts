@@ -16,7 +16,7 @@ import { AppLink, linkKey, linkToken } from './apps/link.js';
 import { appTools, buildAppTool, buildStatusTool, builtAppOpener, offerBuild } from './apps/tools.js';
 import { UnseenFlag, unseenPath } from './apps/bar.js';
 import { formatChecks, realDoctorProbes, runDoctor } from './doctor.js';
-import { openSettingsWindow } from './settings.js';
+import { openSettingsWindow, settingsArgs } from './settings.js';
 import { checkForUpdate, openUpdateTerminal, readBuildInfo, realGit } from './update.js';
 import { kioskPaths } from './kiosk-paths.js';
 import { ChatWindow } from './apps/window.js';
@@ -54,7 +54,9 @@ import { pickVideo, videoTools } from './video/tools.js';
 import { BROWSER_NAME, createBrowserOpener } from './web/open.js';
 import { createPageFetcher } from './web/read.js';
 import { webTools } from './web/tools.js';
+import { appLoginRef, readLogin, storedLoginProvider, type AppLogin } from './mcp/auth.js';
 import { astraVersion, sdkConnector } from './mcp/client.js';
+import { appConnectTool } from './mcp/connect-tool.js';
 import { createAppFetch } from './mcp/fetch.js';
 import { McpApps } from './mcp/service.js';
 import { createMusicPlayer, describeNowPlaying } from './music/player.js';
@@ -318,11 +320,25 @@ async function main(): Promise<void> {
   // MCP1: online apps through MCP, by web address only; only the tools listed under each app's
   // `read` are offered, as read tier, and what they return counts like email. Started in the
   // background so a slow app never holds up the start.
+  // MCP3: an app that signs in uses the login Settings kept in the keyring; a refreshed one is
+  // written back there. aios-core never opens a sign-in page itself.
+  const appLogins = new Map<string, AppLogin>();
+  if (config.mcp.enabled) {
+    for (const a of config.mcp.apps.filter((x) => x.signIn)) {
+      const l = readLogin((await keyring.get(appLoginRef(a.id)).catch(() => null))?.reveal());
+      if (l) appLogins.set(a.id, l);
+    }
+  }
   const mcpApps =
     config.mcp.enabled && config.mcp.apps.length
       ? new McpApps({
           apps: config.mcp.apps,
-          connect: sdkConnector({ fetch: createAppFetch({ maxBytes: config.mcp.maxBytes }), version: astraVersion(join(here, '..', '..', '..')), timeoutMs: config.mcp.timeoutSeconds * 1000 }),
+          connect: sdkConnector({ fetch: createAppFetch({ maxBytes: config.mcp.maxBytes }), version: astraVersion(join(here, '..', '..', '..')), timeoutMs: config.mcp.timeoutSeconds * 1000,
+            login: (app) => {
+              const l = appLogins.get(app.id);
+              return l ? storedLoginProvider(l, (next) => keyring.set(appLoginRef(app.id), JSON.stringify(next))) : undefined;
+            },
+          }),
           registry: tools,
           audit,
           maxChars: config.mcp.maxChars,
@@ -331,6 +347,8 @@ async function main(): Promise<void> {
       : undefined;
   // Each app's failure is kept in its status (/apps); start never rejects.
   void mcpApps?.start();
+  // MCP3: the chat can offer a card that opens Settings on Connections; it never connects by itself.
+  if (config.mcp.enabled) tools.register(appConnectTool({ offer: (t, u) => shell?.offerAppConnect(t, u) ?? null, userName: config.user.name }));
   // MU1: Spotify (or any MPRIS player) through playerctl. music_control is device tier, so it shares open_app's confirm card.
   const musicPlayer = config.music.enabled ? createMusicPlayer(runCommand, config.music.players) : undefined;
   if (musicPlayer) apps.push(...musicTools({ player: musicPlayer }));
@@ -793,7 +811,7 @@ async function main(): Promise<void> {
       open: () => openUpdateTerminal(),
       installed: () => readBuildInfo(join(here, '..', '..', '..'))?.commit ?? null,
     },
-    settings: { open: () => openSettingsWindow() },
+    settings: { open: (o) => openSettingsWindow(process.env, undefined, undefined, undefined, settingsArgs(o)) },
     openBuiltApp: builtAppOpener({ actions: systemActions, launch, window: chatWindow, audit, notice: (text) => shell?.agent.notice('warning', text) }),
     onResume: () => void pipeline.run(),
     onIgnoreMail: (id) => mailState.markIgnored(id),

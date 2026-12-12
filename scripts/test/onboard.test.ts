@@ -10,7 +10,8 @@ import providers from '../providers.json' with { type: 'json' };
 import { type FoundApps, GMAIL, SetupAnswers, buildConfig, cleanPassword, readPresets, serversFor, summarize } from '../src/onboard/answers.js';
 import { checkAiKey, checkMail } from '../src/onboard/checks.js';
 import { type Probes, findApps, whisperRunning } from '../src/onboard/probe.js';
-import { type SetupDeps, startSetupServer } from '../src/onboard/server.js';
+import { type SetupDeps, newAppId, startSetupServer } from '../src/onboard/server.js';
+import { startFrom } from '../src/onboard.js';
 
 const presets = readPresets(providers as Record<string, unknown>);
 const none: FoundApps = { wordcraft: null, gridcraft: null, wordcraftCli: null, gridcraftCli: null, mpv: null, claude: null };
@@ -642,5 +643,124 @@ describe('R2 window: only one setup or Settings window at a time', () => {
   it('doesn’t count a process that isn’t running', async () => {
     const { realLockProbes } = await import('../src/onboard/single.js');
     expect(realLockProbes.runningSetup(2 ** 22 + 12345)).toBe(false);
+  });
+});
+
+describe('MCP3: connecting online apps in Settings', () => {
+  const login = { redirectUrl: 'http://127.0.0.1:1/callback', client: { client_id: 'c1' }, tokens: { access_token: 'secret-access-token', token_type: 'Bearer' } };
+  const tools = [
+    { name: 'search', about: 'Search', reads: true },
+    { name: 'odd', about: 'Odd', reads: true, blocked: 'its input refers to a description elsewhere' },
+    { name: 'delete_page', about: 'Delete', reads: false },
+  ];
+  const finishBody = (connections: unknown) => ({ ...answers(), ai: { provider: 'openrouter', model: 'anthropic/claude-haiku-5.5', key: KEY }, mail: { address: 'baris@gmail.com', password: APP_PASSWORD }, connections });
+  const waitReady = async (t: Awaited<ReturnType<typeof serve>>) => {
+    for (let i = 0; i < 50; i++) {
+      const r = JSON.parse((await t.send('/s/tok/api/app-connect')).body) as { apps: { state: string }[] };
+      if (r.apps.every((a) => a.state !== 'working' && a.state !== 'signin')) return r;
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    throw new Error('not ready');
+  };
+
+  it('suggests apps from what you use and your own words, by code', async () => {
+    const t = await serve();
+    try {
+      const r = JSON.parse((await t.send('/s/tok/api/app-suggest', { method: 'POST', body: { interests: ['projects'], text: 'my notion pages' } })).body) as { suggestions: { id: string; why: string }[] };
+      expect(r.suggestions[0]).toEqual({ id: 'notion', why: 'You named it' });
+      expect(r.suggestions.map((s) => s.id)).toContain('linear');
+      expect((await t.send('/s/tok/api/app-suggest', { method: 'POST', body: { interests: ['hacking'] } })).status).toBe(400);
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('connects with a sign-in, keeps the login out of the page, and saves only tools that read', async () => {
+    const asked: { url: string; login: unknown }[] = [];
+    const t = await serve({ apps: { check: async (o) => (asked.push({ url: o.url.href, login: o.login }), o.onSignIn(), { tools, login }) } });
+    try {
+      expect(JSON.parse((await t.send('/s/tok/api/app-connect', { method: 'POST', body: { id: 'notion' } })).body)).toEqual({ ok: true, id: 'notion' });
+      const r = await waitReady(t);
+      expect(r.apps[0]).toMatchObject({ id: 'notion', state: 'ready', signedIn: true, tools });
+      expect(JSON.stringify(r)).not.toContain('secret-access-token');
+      expect(asked).toEqual([{ url: 'https://mcp.notion.com/mcp', login: null }]);
+      // The page asks for everything; only the tool that reads and can be checked is kept.
+      const done = await t.send('/s/tok/api/finish', { method: 'POST', body: finishBody([{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search', 'odd', 'delete_page'] }]) });
+      expect(JSON.parse(done.body)).toMatchObject({ ok: true });
+      expect(t.written.at(-1)!.mcp.apps).toEqual([{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search'], signIn: true }]);
+      expect(JSON.parse(t.stored.get('keyring:mcp-notion')!)).toEqual(login);
+      expect(JSON.stringify(t.written.at(-1))).not.toContain('secret-access-token');
+      expect((await t.send('/s/tok/api/state')).body).not.toContain('secret-access-token');
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('Check again uses the kept login; removing the app takes its login out of the keyring', async () => {
+    const logins: unknown[] = [];
+    const deleted: string[] = [];
+    const t = await serve({ apps: { check: async (o) => (logins.push(o.login), { tools, login }) } });
+    try {
+      await t.send('/s/tok/api/app-connect', { method: 'POST', body: { id: 'notion' } });
+      await waitReady(t);
+      await t.send('/s/tok/api/finish', { method: 'POST', body: finishBody([{ id: 'notion', name: 'Notion', url: 'https://mcp.notion.com/mcp', read: ['search'] }]) });
+      const t2 = await serve({
+        readConfig: async () => t.written.at(-1)!,
+        keyring: { set: async () => undefined, get: async (r) => (r === 'keyring:mcp-notion' ? { reveal: () => JSON.stringify(login) } : null), delete: async (r) => void deleted.push(r) },
+        apps: { check: async (o) => (logins.push(o.login), { tools, login: o.login }) },
+      });
+      try {
+        await t2.send('/s/tok/api/app-connect', { method: 'POST', body: { id: 'notion' } });
+        await waitReady(t2);
+        expect(logins.at(-1)).toEqual(login);
+        // Untouched apps keep their tools, and nothing more; a removed one loses its login.
+        expect(JSON.parse((await t2.send('/s/tok/api/finish', { method: 'POST', body: finishBody([]) })).body)).toMatchObject({ ok: true });
+        expect(t2.written.at(-1)!.mcp.apps).toEqual([]);
+        expect(deleted).toEqual(['keyring:mcp-notion']);
+      } finally {
+        await t2.s.close();
+      }
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('refuses an app on this computer or the local network, and one that was never connected', async () => {
+    const t = await serve({ apps: { check: async () => ({ tools, login: null }) } });
+    try {
+      for (const url of ['http://example.com/mcp', 'https://127.0.0.1/mcp', 'https://192.168.1.2/mcp', 'https://router.local/mcp', 'https://user:pw@example.com/mcp']) {
+        expect(JSON.parse((await t.send('/s/tok/api/app-connect', { method: 'POST', body: { url, name: 'Mine' } })).body)).toMatchObject({ ok: false, message: expect.stringMatching(/^That address can’t be used/) });
+      }
+      const r = await t.send('/s/tok/api/finish', { method: 'POST', body: finishBody([{ id: 'wiki', name: 'Wiki', url: 'https://wiki.example.com/mcp', read: ['search'] }]) });
+      expect(r.status).toBe(400);
+      expect(JSON.parse(r.body)).toMatchObject({ step: 'connections', message: expect.stringContaining('Press Connect for Wiki') });
+      const local = await t.send('/s/tok/api/finish', { method: 'POST', body: finishBody([{ id: 'wiki', name: 'Wiki', url: 'https://10.0.0.5/mcp', read: [] }]) });
+      expect(local.status).toBe(400);
+      expect(t.written).toEqual([]);
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('adds an app by its address under an id made from its name', async () => {
+    const t = await serve({ apps: { check: async () => ({ tools, login: null }) } });
+    try {
+      expect(JSON.parse((await t.send('/s/tok/api/app-connect', { method: 'POST', body: { url: 'https://wiki.example.com/mcp', name: 'Team Wiki' } })).body)).toEqual({ ok: true, id: 'teamwiki' });
+      expect(newAppId('Notion', new Set(['notion']))).toBe('notion2');
+      expect(newAppId('123 ☃', new Set())).toBe('app');
+      await waitReady(t);
+      await t.send('/s/tok/api/finish', { method: 'POST', body: finishBody([{ id: 'teamwiki', name: 'Team Wiki', url: 'https://wiki.example.com/mcp', read: ['search'] }]) });
+      expect(t.written.at(-1)!.mcp.apps).toEqual([{ id: 'teamwiki', name: 'Team Wiki', url: 'https://wiki.example.com/mcp', read: ['search'], signIn: false }]);
+      expect(t.stored.has('keyring:mcp-teamwiki')).toBe(false);
+    } finally {
+      await t.s.close();
+    }
+  });
+
+  it('opens on Connections only for the flags astra settings passes', () => {
+    expect(startFrom(['--connections'])).toEqual({ step: 'connections' });
+    expect(startFrom(['--connect=notion'])).toEqual({ step: 'connections', app: 'notion' });
+    expect(startFrom(['--connect=../x'])).toBeUndefined();
+    expect(startFrom([])).toBeUndefined();
   });
 });
